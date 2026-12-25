@@ -397,10 +397,26 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp,
     memcpy(&ntg, (const void *)(peb + (SHELL_ARCH_X64 ? 0xBCu : 0x68u)), 4);
     if ((checks & 1u) && !(whitelist & 1u) && being) flags |= 1u;
     if ((checks & 2u) && !(whitelist & 2u) && (ntg & 0x70u)) flags |= 2u;
+    if ((checks & 0xCu) && !(whitelist & 0xCu)) {
+        typedef int32_t (SHELL_STDCALL *ntqip_t)(void *, uint32_t, void *, uint32_t, uint32_t *);
+        ntqip_t ntqip = (ntqip_t)shell_resolve_module_export("ntdll.dll", "NtQueryInformationProcess");
+        if (ntqip) {
+            void *self = (void *)(uintptr_t)-1;
+            uintptr_t dp = 0, dobj = 0;
+            uint32_t rl = 0, dflags = 1;
+            if ((checks & 4u) && !(whitelist & 4u)) {
+                if (ntqip(self, 7u, &dp, (uint32_t)sizeof(dp), &rl) == 0 && dp) flags |= 4u;
+                if (ntqip(self, 30u, &dobj, (uint32_t)sizeof(dobj), &rl) == 0 && dobj) flags |= 4u;
+            }
+            if ((checks & 8u) && !(whitelist & 8u)) {
+                if (ntqip(self, 31u, &dflags, (uint32_t)sizeof(dflags), &rl) == 0 && dflags == 0) flags |= 8u;
+            }
+        }
+    }
     uint8_t risk[76];
     memset(risk, 0, sizeof(risk));
     risk[0] = 1; risk[2] = 1; /* version=1, seq=1 */
-    risk[4] = (flags & 1u) ? 3u : ((flags & 2u) ? 2u : 0u);
+    risk[4] = (flags & 5u) ? 3u : ((flags & 10u) ? 2u : 0u);
     risk[8] = (uint8_t)(flags & 0xFFu);
     risk[9] = (uint8_t)((flags >> 8) & 0xFFu);
     risk[10] = (uint8_t)((flags >> 16) & 0xFFu);
@@ -411,8 +427,8 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp,
     shell_hmac_sha256(rvk, 32, risk, 44, risk + 44);
     shell_wipe(info, sizeof(info));
     shell_wipe(rvk, sizeof(rvk));
-    if (flags & 1u) return 0;              /* severity 3 is always fatal */
-    if ((flags & 2u) && (response & 1u)) return 0; /* optional severity-2 fail */
+    if (flags & 5u) return 0;              /* severity 3 is always fatal */
+    if ((flags & 10u) && (response & 1u)) return 0; /* optional severity-2 fail */
     return 1;
 }
 
@@ -627,6 +643,8 @@ static int verify_metadata(const uint8_t *meta)
                                                      ((uint16_t)pold[21u + bp + wi] << 8));
                             if (id == 1u) policy_whitelist |= 1u;
                             else if (id == 2u) policy_whitelist |= 2u;
+                            else if (id == 3u) policy_whitelist |= 4u;
+                            else if (id == 4u) policy_whitelist |= 8u;
                         }
                     } else {
                         return __LINE__;

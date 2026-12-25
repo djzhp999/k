@@ -9,14 +9,14 @@
   "sections": [
     {
       "name": ".text",
-      "vsize": 23722,
+      "vsize": 24014,
       "vaddr": 4096,
       "rsize": 24064,
       "roff": 1024
     },
     {
       "name": ".rdata",
-      "vsize": 3168,
+      "vsize": 3200,
       "vaddr": 28672,
       "rsize": 3584,
       "roff": 25088
@@ -37,15 +37,15 @@
     },
     {
       "name": ".reloc",
-      "vsize": 208,
+      "vsize": 212,
       "vaddr": 40960,
       "rsize": 512,
       "roff": 29696
     }
   ],
-  "stub_exe_size": 33280,
+  "stub_exe_size": 33792,
   "link_image_base": 268435456,
   "meta_magic": 1296389185,
   "meta_ptr_rva": 36864,
-  "reloc_count": 78
+  "reloc_count": 80
 }

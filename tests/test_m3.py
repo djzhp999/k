@@ -75,7 +75,7 @@ class M3Tests(unittest.TestCase):
         body_size = struct.unpack_from("<I", data, poff + 12)[0]
         self.assertEqual(body_size, 22)
         ty, ln, checks = struct.unpack_from("<HHI", data, poff + 16)
-        self.assertEqual((ty, ln, checks), (1, 4, 3))
+        self.assertEqual((ty, ln, checks), (1, 4, 15))
         ty2, ln2, resp = struct.unpack_from("<HHI", data, poff + 24)
         self.assertEqual((ty2, ln2, resp), (2, 4, 2))
         ty3, ln3, priv = struct.unpack_from("<HHH", data, poff + 32)

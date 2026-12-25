@@ -110,7 +110,7 @@ def load_keys(keys_dir: Path | None = None):
     )
 
 
-POLICY_CHECKS_DEFAULT = 0x3
+POLICY_CHECKS_DEFAULT = 0xF
 POLICY_RESPONSE_DEFAULT = 0x2
 
 
