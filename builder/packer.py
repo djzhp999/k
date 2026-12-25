@@ -276,6 +276,15 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         pe = _strip_certificate(pe)
     check_m0_supported(pe, allow_overlay=(mode == "m1b"))
     tls_meta = None
+    overlay = b""
+    overlay_meta = None
+    if mode == "m1b":
+        overlay_end = section_data_end(pe)
+        if len(pe.data) > overlay_end:
+            overlay = bytes(pe.data[overlay_end:])
+            if len(overlay) != 0:
+                overlay_meta = struct.pack("<Q32sII", len(overlay),
+                                           hashlib.sha256(overlay).digest(), 1, 0)
     cfg = None
     if mode == "m1b":
         tls_meta = _parse_tls(pe)
@@ -334,7 +343,8 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
                                   payload_override=payload_override,
                                   pek_override=pek_override, salt_override=salt_override,
                                   tls_meta=tls_meta, loadcfg_meta=loadcfg_meta,
-                                  policy_version=policy_version, policy_signer=policy_signer)
+                                  policy_version=policy_version, policy_signer=policy_signer,
+                                  overlay_meta=overlay_meta)
         blob_offset = ((0x10000 + len(meta1) + 15) // 16) * 16
         cfg_table_rva = cfg_lc_rva = 0
         if cfg is not None:
@@ -360,7 +370,8 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
                                  payload_override=payload_override,
                                  pek_override=pek_override, salt_override=salt_override,
                                  tls_meta=tls_meta, loadcfg_meta=loadcfg_meta,
-                                  policy_version=policy_version, policy_signer=policy_signer)
+                                  policy_version=policy_version, policy_signer=policy_signer,
+                                  overlay_meta=overlay_meta)
         if len(meta) != len(meta1):
             raise ValueError("E_M1b: metadata size changed between passes")
     elif mode != "m0":
@@ -370,7 +381,8 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
                                  payload_override=payload_override,
                                  pek_override=pek_override, salt_override=salt_override,
                                  tls_meta=tls_meta,
-                                 policy_version=policy_version, policy_signer=policy_signer)
+                                 policy_version=policy_version, policy_signer=policy_signer,
+                                 overlay_meta=overlay_meta)
     check = md.verify_metadata_for_test(meta, keys=keys)
     if check["stub_rva"] != rva or check["stub_hash"] != stub_hash:
         raise ValueError("metadata/stub consistency check failed")
@@ -387,11 +399,9 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     else:
         shell_data = bytes(stub_img) + meta
     pack_pe = pe
-    overlay = b""
     if mode == "m1b":
         end = section_data_end(pe)
         if len(pe.data) > end:
-            overlay = bytes(pe.data[end:])
             pack_pe = dataclasses.replace(pe, data=bytes(pe.data[:end]))
     packed = build_packed_pe(pack_pe, shell_data, int(layout["entry_offset"]))
     if overlay:

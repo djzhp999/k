@@ -465,6 +465,55 @@ static int stub_outer_header_hash_ok(const uint8_t *expected)
     return shell_ct_memcmp(digest, expected, 32) == 0;
 }
 
+static int stub_overlay_hash_ok(const uint8_t *om)
+{
+    uint64_t overlay_size = 0;
+    memcpy(&overlay_size, om, 8);
+    uint32_t flags = 0;
+    memcpy(&flags, om + 40, 4);
+    if (!(flags & 1u) || overlay_size == 0) return 2;
+
+    typedef uint32_t (SHELL_STDCALL *gmn_t)(void *, uint16_t *, uint32_t);
+    typedef void *(SHELL_STDCALL *cf_t)(const uint16_t *, uint32_t, uint32_t,
+                                        void *, uint32_t, uint32_t, void *);
+    typedef int32_t (SHELL_STDCALL *gfse_t)(void *, int64_t *);
+    typedef int32_t (SHELL_STDCALL *sfpe_t)(void *, int64_t, int64_t *, uint32_t);
+    typedef int32_t (SHELL_STDCALL *rf_t)(void *, void *, uint32_t, uint32_t *, void *);
+    typedef int32_t (SHELL_STDCALL *ch_t)(void *);
+    gmn_t gmn = (gmn_t)shell_resolve_module_export("kernel32.dll", "GetModuleFileNameW");
+    cf_t cf = (cf_t)shell_resolve_module_export("kernel32.dll", "CreateFileW");
+    gfse_t gfse = (gfse_t)shell_resolve_module_export("kernel32.dll", "GetFileSizeEx");
+    sfpe_t sfpe = (sfpe_t)shell_resolve_module_export("kernel32.dll", "SetFilePointerEx");
+    rf_t rf = (rf_t)shell_resolve_module_export("kernel32.dll", "ReadFile");
+    ch_t ch = (ch_t)shell_resolve_module_export("kernel32.dll", "CloseHandle");
+    if (!gmn || !cf || !gfse || !sfpe || !rf || !ch) return 3;
+    uint16_t path[1024];
+    uint32_t n = gmn((void *)0, path, 1024u);
+    if (n == 0 || n >= 1024u) return 4;
+    void *h = cf(path, 0x80000000u, 0x7u, (void *)0, 3u, 0x80u, (void *)0);
+    if (h == (void *)(uintptr_t)-1) return 5;
+    int64_t file_size = 0;
+    if (!gfse(h, &file_size) || file_size < (int64_t)overlay_size) { ch(h); return 6; }
+    int64_t offset = file_size - (int64_t)overlay_size;
+    if (!sfpe(h, offset, (int64_t *)0, 0u)) { ch(h); return 7; }
+    shell_sha256_ctx hc;
+    shell_sha256_init(&hc);
+    uint8_t buf[4096];
+    uint64_t left = overlay_size;
+    while (left) {
+        uint32_t want = (uint32_t)(left > sizeof(buf) ? sizeof(buf) : left);
+        uint32_t got = 0;
+        if (!rf(h, buf, want, &got, (void *)0) || got == 0) { ch(h); return 8; }
+        shell_sha256_update(&hc, buf, got);
+        left -= got;
+    }
+    uint8_t digest[32];
+    shell_sha256_final(&hc, digest);
+    int match = shell_ct_memcmp(digest, om + 8, 32) == 0;
+    ch(h);
+    return match ? 1 : 9;
+}
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -531,6 +580,7 @@ static int verify_metadata(const uint8_t *meta)
         if (e->type == TLV_TLS_META && e->size < 16u) return __LINE__;
         if (e->type == TLV_LOAD_CONFIG_META && e->size != 96u) return __LINE__;
         if (e->type == TLV_OUTER_HEADER_HASH && e->size != 32u) return __LINE__;
+        if (e->type == TLV_OVERLAY_META && e->size != 48u) return __LINE__;
         refs[i].type = e->type;
         refs[i].flags = e->entry_flags;
         refs[i].offset = e->offset;
@@ -632,6 +682,8 @@ static int verify_metadata(const uint8_t *meta)
         if (idx < 0 || refs[idx].size != 32u) return __LINE__;
         if (!stub_outer_header_hash_ok(meta + refs[idx].offset)) return __LINE__;
     }
+
+    /* Overlay hash is checked after dependencies are loaded (file APIs need kernel32). */
 
     /* Policy blob: signature + version + min_stub_version. */
     {
@@ -849,6 +901,22 @@ static int verify_metadata(const uint8_t *meta)
                         if (decoded) shell_free_pages(decoded);
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
+                    }
+                    {
+                        int overl_i = find_tlv(refs, count, TLV_OVERLAY_META);
+                        if (overl_i >= 0) {
+                            if (refs[overl_i].size != 48u) {
+                                if (decoded) shell_free_pages(decoded);
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            int ov = stub_overlay_hash_ok(meta + refs[overl_i].offset);
+                            if (ov != 1) {
+                                if (decoded) shell_free_pages(decoded);
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return 1000 + ov;
+                            }
+                        }
                     }
                     if (cfg_copy) {
                         if (cfg_check_rva && saved_check && !stub_write_saved_ptr(image_base, cfg_check_rva, saved_check)) {

@@ -48,6 +48,7 @@ static constexpr uint16_t T_RT_MAC = 0x0016;
 static constexpr uint16_t T_SIGNATURE = 0x0017;
 static constexpr uint16_t T_WRAPPED_PEK = 0x0018;
 static constexpr uint16_t T_OUTER_HEADER_HASH = 0x001B;
+static constexpr uint16_t T_OVERLAY_META = 0x0014;
 
 static uint16_t rd16(const std::vector<uint8_t>& b, size_t off)
 {
@@ -586,6 +587,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
                                   const std::vector<uint8_t>& stub_hash, uint32_t stub_rva,
                                   const M1aContext *m1a, const std::vector<uint8_t> *tls_meta,
                                   const std::vector<uint8_t> *loadcfg_meta,
+                                  const std::vector<uint8_t> *overlay_meta,
                                   uint16_t policy_version, bool policy_next)
 {
     std::vector<TlvIn> tlvs;
@@ -676,6 +678,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     add(T_OUTER_HEADER_HASH, std::vector<uint8_t>(32, 0));
     if (tls_meta && !tls_meta->empty()) add(T_TLS_META, *tls_meta);
     if (loadcfg_meta && !loadcfg_meta->empty()) add(T_LOAD_CONFIG_META, *loadcfg_meta);
+    if (overlay_meta && !overlay_meta->empty()) add(T_OVERLAY_META, *overlay_meta);
 
     add(T_STUB_HASH, stub_hash);
     add(T_RT_MAC, std::vector<uint8_t>(32, 0));
@@ -1101,6 +1104,23 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         if (m1b) tls_meta = parse_tls(pe);
         else if (pe.dirs[9].first || pe.dirs[9].second)
             throw PackError("E_TLS_UNSUPPORTED: TLS is only supported in M1b");
+        std::vector<uint8_t> overlay, overlay_meta;
+        uint64_t overlay_end = 0;
+        if (m1b) {
+            overlay_end = pe.size_headers;
+            for (const auto& sec : pe.sections)
+                if (sec.rsize) overlay_end = std::max<uint64_t>(overlay_end, (uint64_t)sec.roff + sec.rsize);
+            if (pe.data.size() > overlay_end) {
+                overlay.assign(pe.data.begin() + (size_t)overlay_end, pe.data.end());
+                if (!overlay.empty()) {
+                    uint8_t oh[32];
+                    shell_sha256(overlay.data(), (uint32_t)overlay.size(), oh);
+                    add64(overlay_meta, (uint64_t)overlay.size());
+                    overlay_meta.insert(overlay_meta.end(), oh, oh + 32);
+                    add32(overlay_meta, 1); add32(overlay_meta, 0);
+                }
+            }
+        }
         Keys keys = load_keys(dataDir);
         M1aContext m1actx;
         if (m1a && m1b) throw PackError("choose one payload mode");
@@ -1164,6 +1184,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             }
             auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
                                cfg_found ? &lc_placeholder : nullptr,
+                               overlay_meta.empty() ? nullptr : &overlay_meta,
                                policy_version, policy_next);
             uint64_t blob_offset = align_up(0x10000u + meta1.size(), 16u);
             uint64_t blob_rva64 = (uint64_t)rva + blob_offset;
@@ -1194,6 +1215,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             m1actx.payload.rva = (uint32_t)blob_rva64;
             meta = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
                          cfg_found ? &lc_actual : nullptr,
+                         overlay_meta.empty() ? nullptr : &overlay_meta,
                          policy_version, policy_next);
             if (meta.size() != meta1.size()) throw PackError("E_M1b: metadata size changed");
             shell.reserve((size_t)cfg_lc_offset + cfg.lc_copy.size() + 0x1000);
@@ -1212,22 +1234,15 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             }
         } else {
             meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr, nullptr,
+                         overlay_meta.empty() ? nullptr : &overlay_meta,
                          policy_version, policy_next);
             shell.reserve(stub.size() + meta.size());
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());
         }
         PEInfo pack_pe = pe;
-        std::vector<uint8_t> overlay;
-        if (m1b) {
-            uint64_t end = pe.size_headers;
-            for (const auto& sec : pe.sections)
-                if (sec.rsize) end = std::max<uint64_t>(end, (uint64_t)sec.roff + sec.rsize);
-            if (pe.data.size() > end) {
-                overlay.assign(pe.data.begin() + (size_t)end, pe.data.end());
-                pack_pe.data.resize((size_t)end);
-            }
-        }
+        if (m1b && overlay_end && pe.data.size() > overlay_end)
+            pack_pe.data.resize((size_t)overlay_end);
         auto packed = build_packed_pe(pack_pe, shell, (uint32_t)SHELL_STUB_ENTRY_OFFSET);
         if (!overlay.empty()) packed.insert(packed.end(), overlay.begin(), overlay.end());
         PEInfo outp = parse_pe(packed);

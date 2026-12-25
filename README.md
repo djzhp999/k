@@ -32,6 +32,7 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | 资源目录、LoadConfig、x64/x86 CFG 壳内副本 | ✅ M2a（真实 Windows CFG 强制未在本环境验证） |
 | `LOAD_CONFIG_META` 携带 LoadConfig 副本 / Guard CF 表的 SHA-256 | ✅ M3e |
 | `OUTER_HEADER_HASH` 外层 PE 头哈希 | ✅ M3f（Stub 在 S1 校验；不能阻止加载器在 Stub 前处理 TLS/LoadConfig） |
+| `OVERLAY_META` / 运行时 Overlay 文件哈希 | ✅ M3g（Stub 在依赖加载后读取自身文件校验；篡改即失败） |
 | `POLICY_BLOB` 公钥轮换窗口（当前/下一版，窗口 2..4）；策略下限提升到 2 | ✅ M3a+（v1 已拒绝） |
 | 策略 body：checks/response/privacy/whitelist | ✅ M3c |
 | PEB `BeingDebugged`、`NtGlobalFlag`、`NtQueryInformationProcess` 检查 | ✅ M3d |
@@ -133,10 +134,10 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **61 项**，覆盖：
+当前共 **64 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
-- 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头篡改；
+- 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头、Overlay 篡改；
 - M0/M1a/M1b 端到端（x64/x86）与 GCM/KW 自测；
 - x86 Stub 重定位、非默认 DLL、LZSS 压缩、C++ CLI x86；
 - M2a：异常注册、TLS 回调、证书剥离、Overlay 保留、资源、CFG LoadConfig 副本、S14；
@@ -173,7 +174,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。
 6. 外层 PE 头已有 `OUTER_HEADER_HASH` 并在 S1 校验；但 Windows Loader 可能已在 Stub 之前处理 TLS/LoadConfig，且把入口改到 Stub 之外不会经过该校验。Authenticode 尚未实现；输出会剥离证书表。
 6.1 `SHELL_MIN_POLICY_VERSION=2`，策略版本 1 的包会被 Builder/Stub 拒绝；后续提高策略版本时必须同步提高这个编译期下限。
-7. Overlay 保留但**没有运行时完整性校验**，也没有 `OVERLAY_META`。
+7. Overlay 已有 `OVERLAY_META` 与运行时文件哈希校验；如果文件路径不可访问或无法读取，会按完整性失败处理。覆盖开始时 Stub 读取的是自身文件末尾的 Overlay。
 8. `STUB_HASH`/`RT_MAC` 是 Stub 自校验；补丁版 Stub 可绕过。RK 分片嵌在 Stub 中，M4 VM/Anti-Dump 未实现。
 9. 未实现 `STAGE_MARKER`、`AUTH_BLOB`、`VM_ENTRY_TABLE`、`LAYOUT_DESC`。
 10. 发布包 `data/` 包含开发私钥（`release_priv.bin`、`policy_priv.bin`、`policy_next_priv.bin`、`rk.bin`）；

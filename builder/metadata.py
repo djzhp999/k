@@ -38,6 +38,7 @@ TLV_DATADIR_TABLE = 0x0006
 TLV_IMPORT_META = 0x0007
 TLV_TLS_META = 0x0008
 TLV_LOAD_CONFIG_META = 0x0011
+TLV_OVERLAY_META = 0x0014
 TLV_EXCEPTION_META = 0x0009
 TLV_RELOC_META = 0x000A
 TLV_VM_ENTRY_TABLE = 0x000B
@@ -165,7 +166,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
                    tls_meta: bytes | None = None,
                    loadcfg_meta: bytes | None = None,
                    policy_signer: str = "policy",
-                   header_hash: bytes | None = None) -> bytes:
+                   header_hash: bytes | None = None,
+                   overlay_meta: bytes | None = None) -> bytes:
     keys = keys or load_keys()
     stub_entry_offset = int(layout["entry_offset"])
     metadata_offset = int(layout["metadata_offset"])
@@ -265,6 +267,10 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
     if len(header_hash) != 32:
         raise ValueError("header hash must be 32 bytes")
     items.append((TLV_OUTER_HEADER_HASH, bytes(header_hash)))
+    if overlay_meta is not None:
+        if len(overlay_meta) != 48:
+            raise ValueError("overlay meta must be 48 bytes")
+        items.append((TLV_OVERLAY_META, bytes(overlay_meta)))
     data, metadata_size, offsets = _pack_tlvs(items)
     count = len(items)
     header = struct.pack(

@@ -67,6 +67,7 @@ class M2Tests(unittest.TestCase):
         cls.tmp = tempfile.TemporaryDirectory(prefix="shell-m2-")
         cls.tmpdir = Path(cls.tmp.name)
         cls.s_exit = ROOT / "build/samples/sample_exit42.exe"
+        cls.s_exit32 = ROOT / "build/samples/sample_exit42_x86.exe"
         cls.s_eh = ROOT / "build/samples/sample_eh.exe"
         cls.s_tls = ROOT / "build/samples/sample_tls.exe"
         cls.s_tls32 = ROOT / "build/samples/sample_tls_x86.exe"
@@ -185,6 +186,48 @@ class M2Tests(unittest.TestCase):
         packer.pack_file(src, out, mode="m1b")
         self.assertTrue(out.read_bytes().endswith(overlay))
         self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_overlay_tamper_rejected_x64(self):
+        orig = self.s_exit.read_bytes()
+        overlay = b"OVERLAY-DATA-" * 100
+        src = self.tmpdir / "overlay_tamper_src.exe"
+        src.write_bytes(orig + overlay)
+        out = self.tmpdir / "overlay_tamper.exe"
+        packer.pack_file(src, out, mode="m1b")
+        b = bytearray(out.read_bytes())
+        b[-1] ^= 1
+        bad = self.tmpdir / "overlay_tamper_bad.exe"
+        bad.write_bytes(b)
+        self.assertNotEqual(self._run64(bad).returncode, 42)
+
+    def test_cpp_overlay_integrity(self):
+        if not self.wine64:
+            self.skipTest("Wine64 not available")
+        env = dict(os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="winedbg.exe=d",
+                   WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9"))
+        overlay = b"CPP-OVERLAY-" * 100
+        src = self.tmpdir / "cpp_overlay_src.exe"
+        src.write_bytes(self.s_exit.read_bytes() + overlay)
+        out = self.tmpdir / "cpp_overlay.exe"
+        r = run([self.wine64, str(ROOT / "dist/shellpack.exe"), str(src), str(out), "--m1b"], env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self._run64(out).returncode, 42)
+        b = bytearray(out.read_bytes()); b[-1] ^= 1
+        bad = self.tmpdir / "cpp_overlay_bad.exe"; bad.write_bytes(b)
+        self.assertNotEqual(self._run64(bad).returncode, 42)
+
+    def test_overlay_integrity_x86(self):
+        overlay = b"OVERLAY-X86-DATA-" * 100
+        src = self.tmpdir / "overlay32_src.exe"
+        src.write_bytes(self.s_exit32.read_bytes() + overlay)
+        out = self.tmpdir / "overlay32.exe"
+        packer.pack_file(src, out, mode="m1b")
+        self.assertEqual(self._run32(out).returncode, 42)
+        b = bytearray(out.read_bytes())
+        b[-1] ^= 1
+        bad = self.tmpdir / "overlay32_bad.exe"
+        bad.write_bytes(b)
+        self.assertNotEqual(self._run32(bad).returncode, 42)
 
     def test_loadconfig_directory_is_allowed(self):
         # A synthetic directory value is enough: the builder must zero it for
