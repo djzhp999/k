@@ -134,7 +134,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 # 若环境有 GNU make，也可用：make test
 ```
 
-覆盖（当前共 59 项）：
+覆盖（当前共 60 项）：
 
 - PE 结构：新增 `.shl`、入口、原数据目录保留、SizeOfImage/Headers；
 - 元数据：TLV 集合、CRC 例外、content hash、签名、策略签名、RT_MAC、STUB_HASH；
@@ -149,6 +149,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；x64/x86 CFG 目标使用壳内 LoadConfig 副本/Guard CF 表，Stub 保留 Loader 写入的 CFG 指针；x64/x86 resource 样本通过 FindResourceW 验证资源可访问；S14 运行期复验；
 - M3a：策略版本 1 用当前策略公钥，版本 2/3 接受当前或下一版，版本 >=4 只接受下一版；策略窗口前后签名错误由 Builder/Stub 拒绝；篡改导致受控失败退出码非零，不再返回成功。
 - M3b/M3d：策略 body 含 checks/response/privacy/whitelist TLV；Stub 在 RT_MAC 通过后检查 PEB `BeingDebugged`、`NtGlobalFlag`，并通过 `NtQueryInformationProcess` 查询 DebugPort/DebugObjectHandle/DebugFlags；检测到 severity 3 走受控失败，severity 2 默认继续执行（response bit0 可提升为失败）；白名单可屏蔽对应检查；RiskVector 使用 RVK HMAC 生成。RiskVector 的授权 API 消费尚未接入。
+- M3e：`LOAD_CONFIG_META` 额外携带 LoadConfig 副本与 Guard CF Function Table 的 SHA-256；Stub 在恢复前校验，篡改副本/表将受控失败。
 
 测试使用 Wine 9.0（`WINEDLLOVERRIDES=winedbg.exe=d` 便于快速失败）；如未安装 Wine，端到端用例会跳过。
 

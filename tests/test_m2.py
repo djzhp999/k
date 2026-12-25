@@ -128,6 +128,30 @@ class M2Tests(unittest.TestCase):
         packer.pack_file(self.s_res32, out, mode="m1b")
         self.assertEqual(self._run32(out).returncode, 42)
 
+    def test_cfg_load_config_copy_tamper_rejected(self):
+        import struct
+        out = self.tmpdir / "cfg_tamper.exe"
+        packer.pack_file(self.s_cfg, out, mode="m1b")
+        b = bytearray(out.read_bytes())
+        pe = parse_pe(bytes(b))
+        sh = pe.sections[-1]
+        meta_off = sh.raw_offset + 0x10000
+        meta_size = struct.unpack_from("<I", b, meta_off + 8)[0]
+        count = struct.unpack_from("<I", b, meta_off + 12)[0]
+        lm = None
+        for i in range(count):
+            t, _, off, sz, _ = struct.unpack_from("<HHIII", b, meta_off + 32 + i * 16)
+            if t == 0x0011:
+                lm = b[meta_off + off:meta_off + off + sz]
+                break
+        self.assertIsNotNone(lm)
+        shell_rva, shell_size = struct.unpack_from("<II", lm, 0)
+        file_off = sh.raw_offset + (shell_rva - sh.virtual_address)
+        b[file_off] ^= 0x01
+        p = self.tmpdir / "cfg_tamper_bad.exe"
+        p.write_bytes(b)
+        self.assertNotEqual(self._run64(p).returncode, 42)
+
     def test_cfg_shell_load_config_x86(self):
         out = self.tmpdir / "cfg32.exe"
         packer.pack_file(self.s_cfg32, out, mode="m1b")

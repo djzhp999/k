@@ -325,9 +325,9 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         pe, payload_override, pek_override, salt_override, blob = _prepare_m1b(pe, keys)
         loadcfg_meta = None
         if cfg is not None:
-            loadcfg_meta = struct.pack("<IIIIIIII", 1, cfg["lc_size"], cfg["lc_rva"],
-                                       cfg["lc_size"], cfg["check_rva"],
-                                       cfg["dispatch_rva"], 1, 0)
+            loadcfg_meta = (struct.pack("<IIIIIIII", 1, cfg["lc_size"], cfg["lc_rva"],
+                                        cfg["lc_size"], cfg["check_rva"],
+                                        cfg["dispatch_rva"], 1, 0) + b"\x00" * 64)
         # First pass determines metadata size; payload blob, CFG table and
         # LoadConfig copy are placed after metadata in the shell section.
         meta1 = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
@@ -345,9 +345,11 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
             table_va = pe.image_base + cfg_table_rva
             fmt = "<Q" if pe.x64 else "<I"
             struct.pack_into(fmt, cfg["lc_copy"], cfg["table_off"], table_va)
-            loadcfg_meta = struct.pack("<IIIIIIII", cfg_lc_rva, cfg["lc_size"],
-                                       cfg["lc_rva"], cfg["lc_size"],
-                                       cfg["check_rva"], cfg["dispatch_rva"], 1, 0)
+            loadcfg_meta = (struct.pack("<IIIIIIII", cfg_lc_rva, cfg["lc_size"],
+                                        cfg["lc_rva"], cfg["lc_size"],
+                                        cfg["check_rva"], cfg["dispatch_rva"], 1, 0) +
+                            hashlib.sha256(bytes(cfg["lc_copy"])).digest() +
+                            hashlib.sha256(cfg["table"]).digest())
             dd = bytearray(pe.data)
             struct.pack_into("<II", dd, pe.data_dir_offset + 10 * 8,
                              cfg_lc_rva, cfg["lc_size"])

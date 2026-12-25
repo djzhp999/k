@@ -507,7 +507,7 @@ static int verify_metadata(const uint8_t *meta)
         if (e->type == TLV_POLICY_BLOB && e->size < 16u + 64u) return __LINE__;
         if (e->type == TLV_SECTION_TABLE && e->size < 4u) return __LINE__;
         if (e->type == TLV_TLS_META && e->size < 16u) return __LINE__;
-        if (e->type == TLV_LOAD_CONFIG_META && e->size != 32u) return __LINE__;
+        if (e->type == TLV_LOAD_CONFIG_META && e->size != 96u) return __LINE__;
         refs[i].type = e->type;
         refs[i].flags = e->entry_flags;
         refs[i].offset = e->offset;
@@ -730,12 +730,55 @@ static int verify_metadata(const uint8_t *meta)
                     int cfg_copy = 0;
                     if (lc_i >= 0) {
                         const uint8_t *lc = meta + refs[lc_i].offset;
-                        uint32_t rva_cfg = 0, flags_cfg = 0;
+                        uint32_t rva_cfg = 0, flags_cfg = 0, shell_rva = 0, shell_size = 0;
+                        memcpy(&shell_rva, lc, 4);
+                        memcpy(&shell_size, lc + 4, 4);
                         memcpy(&rva_cfg, lc + 16, 4);
                         memcpy(&cfg_dispatch_rva, lc + 20, 4);
                         memcpy(&flags_cfg, lc + 24, 4);
                         cfg_check_rva = rva_cfg;
                         if (flags_cfg & 1u) {
+                            uint8_t cfg_digest[32];
+                            if (!shell_rva || !shell_size ||
+                                !stub_rva_fits(shell_rva, shell_size)) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            shell_sha256((const uint8_t *)(uintptr_t)(image_base + shell_rva),
+                                         shell_size, cfg_digest);
+                            if (shell_ct_memcmp(cfg_digest, lc + 32, 32)) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            const uint8_t *lc_copy = (const uint8_t *)(uintptr_t)(image_base + shell_rva);
+                            uint64_t table_va = 0, table_count = 0;
+#if SHELL_ARCH_X64
+                            memcpy(&table_va, lc_copy + 128, 8);
+                            memcpy(&table_count, lc_copy + 136, 8);
+#else
+                            {
+                                uint32_t tv = 0, tc = 0;
+                                memcpy(&tv, lc_copy + 80, 4); memcpy(&tc, lc_copy + 84, 4);
+                                table_va = tv; table_count = tc;
+                            }
+#endif
+                            if (table_va < image_base || table_count == 0 ||
+                                table_count > 0x100000ULL) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            uint32_t table_rva = (uint32_t)(table_va - image_base);
+                            uint32_t table_size = (uint32_t)(table_count * 4u);
+                            if (!stub_rva_fits(table_rva, table_size)) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            shell_sha256((const uint8_t *)(uintptr_t)(image_base + table_rva),
+                                         table_size, cfg_digest);
+                            if (shell_ct_memcmp(cfg_digest, lc + 64, 32)) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
                             if (cfg_check_rva && !stub_rva_fits(cfg_check_rva, sizeof(uintptr_t))) {
                                 shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                                 return __LINE__;

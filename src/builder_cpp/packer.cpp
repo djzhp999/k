@@ -1108,6 +1108,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
                 add32(lc_placeholder, cfg.lc_rva); add32(lc_placeholder, cfg.lc_size);
                 add32(lc_placeholder, cfg.check_rva); add32(lc_placeholder, cfg.dispatch_rva);
                 add32(lc_placeholder, 1); add32(lc_placeholder, 0);
+                lc_placeholder.insert(lc_placeholder.end(), 64, 0);
             }
             auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
                                cfg_found ? &lc_placeholder : nullptr,
@@ -1130,6 +1131,11 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
                 add32(lc_actual, cfg.lc_rva); add32(lc_actual, cfg.lc_size);
                 add32(lc_actual, cfg.check_rva); add32(lc_actual, cfg.dispatch_rva);
                 add32(lc_actual, 1); add32(lc_actual, 0);
+                uint8_t lc_hash[32], table_hash[32];
+                shell_sha256(cfg.lc_copy.data(), (uint32_t)cfg.lc_copy.size(), lc_hash);
+                shell_sha256(cfg.table.data(), (uint32_t)cfg.table.size(), table_hash);
+                lc_actual.insert(lc_actual.end(), lc_hash, lc_hash + 32);
+                lc_actual.insert(lc_actual.end(), table_hash, table_hash + 32);
                 wr32(pe.data, pe.opt + pe.data_dir_offset + 10 * 8, cfg_lc_rva);
                 wr32(pe.data, pe.opt + pe.data_dir_offset + 10 * 8 + 4, cfg.lc_size);
             }
