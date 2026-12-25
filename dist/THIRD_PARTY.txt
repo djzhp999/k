@@ -1,0 +1,12 @@
+Third-party material used by the M0 tools:
+
+- TweetNaCl (tweetnacl.c / tweetnacl.h), public domain:
+  https://tweetnacl.cr.yp.to/20140427/
+  Used for Ed25519 signing/verification.
+
+- tiny-AES-c (aes.c / aes.h), public domain:
+  https://github.com/kokke/tiny-AES-c
+  Used by the C++ Builder for AES-256 key wrap.
+
+- compiler-rt builtins (__chkstk_ms) linked into the Stub:
+  https://compiler-rt.llvm.org/

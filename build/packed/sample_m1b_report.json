@@ -1,0 +1,15 @@
+{
+  "input": "build/samples/sample_exit42.exe",
+  "output": "build/packed/sample_m1b.exe",
+  "original_entry": 4096,
+  "new_section_rva": 12288,
+  "new_entry": 16384,
+  "new_section_raw": 2048,
+  "shell_size": 66649,
+  "metadata_size": 956,
+  "size_of_image": 81920,
+  "stub_hash": "4a2edafc079c2fefc9ea2d751bb7fad1ab549d6370d0d8d11bb16dbee001d19a",
+  "content_hash": "08fe9c8fdd5ddc3ccb9760f07d06f4c4b4dde7ef18424d860c41a63ffb56101d",
+  "signature": "c15e7aa36fa4e3b08892a798cc1367db94734c62ef25a355bb7e041546d661fba88e61d8be299733ace45b45d15e76189ff1ae79e0eaea429abb3b7752770000",
+  "metadata_tlv_count": 15
+}
