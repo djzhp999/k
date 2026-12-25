@@ -490,14 +490,18 @@ static std::vector<uint8_t> build_policy_blob(const Keys& keys, uint16_t policy_
     add16(h, policy_version);
     add16(h, (uint16_t)SHELL_STUB_VERSION);
     add16(h, 0);
-    add32(h, 0); // body_size
+    // Policy body TLV: type 0x0001 (checks), length 4, u32 flags.
+    const uint8_t body[8] = {0x01, 0x00, 0x04, 0x00, 0x03, 0x00, 0x00, 0x00};
+    add32(h, sizeof(body));
     std::vector<uint8_t> msg;
     const char label[] = "shell-policy-v1";
     msg.insert(msg.end(), label, label + sizeof(label) - 1);
     msg.insert(msg.end(), h.begin(), h.end());
+    msg.insert(msg.end(), body, body + sizeof(body));
     auto sk = use_next ? make_sign_key(keys.pol_next_seed, keys.pol_next_pub)
                        : make_sign_key(keys.pol_seed, keys.pol_pub);
     auto sig = ed_sign_detached(msg, sk);
+    h.insert(h.end(), body, body + sizeof(body));
     h.insert(h.end(), sig.begin(), sig.end());
     return h;
 }

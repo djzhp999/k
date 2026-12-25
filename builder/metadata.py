@@ -110,14 +110,25 @@ def load_keys(keys_dir: Path | None = None):
     )
 
 
-def make_policy_blob(policy_key: Ed25519PrivateKey, policy_version: int, stub_version: int) -> bytes:
+POLICY_CHECKS_DEFAULT = 0x3
+
+
+def make_policy_body(checks: int = POLICY_CHECKS_DEFAULT) -> bytes:
+    # Policy body TLV: type 0x0001 (checks), length 4, u32 flags.
+    return struct.pack("<HHI", 0x0001, 4, checks & 0xFFFFFFFF)
+
+
+def make_policy_blob(policy_key: Ed25519PrivateKey, policy_version: int,
+                     stub_version: int, body: bytes | None = None) -> bytes:
+    if body is None:
+        body = make_policy_body()
     header = struct.pack(
         "<IHHHHI", POLICY_MAGIC, POLICY_FORMAT_VERSION, policy_version,
-        stub_version, 0, 0
+        stub_version, 0, len(body)
     )
-    message = b"shell-policy-v1" + header
+    message = b"shell-policy-v1" + header + body
     sig = policy_key.sign(message)
-    return header + sig
+    return header + body + sig
 
 
 def _pack_tlvs(items: List[Tuple[int, bytes]]) -> Tuple[bytes, int, dict]:

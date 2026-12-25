@@ -339,9 +339,10 @@ class M0Tests(unittest.TestCase):
         tlvs = tlv_map(bytes(m))
         poff, _ = tlvs[md.TLV_POLICY_BLOB]
         struct.pack_into("<H", m, poff + 8, 0xFFFF)
-        message = b"shell-policy-v1" + bytes(m[poff:poff + 16])
+        body = struct.unpack_from("<I", m, poff + 12)[0]
+        message = b"shell-policy-v1" + bytes(m[poff:poff + 16 + body])
         sig = keys["policy"].sign(message)
-        m[poff + 16:poff + 16 + 64] = sig
+        m[poff + 16 + body:poff + 16 + body + 64] = sig
         rehash_metadata(m)
         self.assertNotEqual(self._run_with_metadata(m), 42)
 

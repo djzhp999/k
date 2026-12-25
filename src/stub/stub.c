@@ -374,6 +374,45 @@ static int stub_write_saved_ptr(uint64_t image_base, uint32_t rva, uintptr_t val
     return 1;
 }
 
+static uintptr_t stub_peb_ptr(void)
+{
+    uintptr_t peb = 0;
+#if SHELL_ARCH_X64
+    __asm__ volatile("movq %%gs:0x60, %0" : "=r"(peb));
+#else
+    __asm__ volatile("movl %%fs:0x30, %0" : "=r"(peb));
+#endif
+    return peb;
+}
+
+static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp, uint32_t checks)
+{
+    uintptr_t peb = stub_peb_ptr();
+    if (!peb) return 0;
+    uint32_t flags = 0;
+    uint8_t being = 0;
+    uint32_t ntg = 0;
+    memcpy(&being, (const void *)(peb + 2u), 1);
+    memcpy(&ntg, (const void *)(peb + (SHELL_ARCH_X64 ? 0xBCu : 0x68u)), 4);
+    if ((checks & 1u) && being) flags |= 1u;
+    if ((checks & 2u) && (ntg & 0x70u)) flags |= 2u;
+    uint8_t risk[76];
+    memset(risk, 0, sizeof(risk));
+    risk[0] = 1; risk[2] = 1; /* version=1, seq=1 */
+    risk[4] = flags ? 3u : 0u;
+    risk[8] = (uint8_t)(flags & 0xFFu);
+    risk[9] = (uint8_t)((flags >> 8) & 0xFFu);
+    risk[10] = (uint8_t)((flags >> 16) & 0xFFu);
+    risk[11] = (uint8_t)((flags >> 24) & 0xFFu);
+    uint8_t info[32], rvk[32];
+    uint32_t ilen = make_info(info, "risk-vector", kp->key_version);
+    shell_hkdf_sha256(rk, 32, kp->salt, 32, info, ilen, rvk, 32);
+    shell_hmac_sha256(rvk, 32, risk, 44, risk + 44);
+    shell_wipe(info, sizeof(info));
+    shell_wipe(rvk, sizeof(rvk));
+    return (flags & 1u || flags & 2u) ? 0 : 1;
+}
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -387,6 +426,7 @@ static int verify_metadata(const uint8_t *meta)
     const PayloadTlv *pl;
     const uint8_t *pold;
     uint8_t content_hash[32];
+    uint32_t policy_checks = 0;
 
     if (!stub_meta_fits(meta, 32u)) return __LINE__;
     if (h->magic != META_MAGIC) return __LINE__;
@@ -555,6 +595,26 @@ static int verify_metadata(const uint8_t *meta)
             uint8_t msg[SHELL_MAX_POLICY_MSG];
             if ((uint64_t)16u + body + 64u != refs[idx].size) return __LINE__;
             if (15u + 16u + body > SHELL_MAX_POLICY_MSG) return __LINE__;
+            {
+                uint32_t bp = 0, checks = 0;
+                while (bp + 4u <= body) {
+                    uint16_t ty = (uint16_t)(pold[16u + bp] | ((uint16_t)pold[17u + bp] << 8));
+                    uint16_t ln = (uint16_t)(pold[18u + bp] | ((uint16_t)pold[19u + bp] << 8));
+                    if (bp + 4u + ln > body) return __LINE__;
+                    if (ty == 1u) {
+                        if (ln != 4u) return __LINE__;
+                        checks = (uint32_t)pold[20u + bp] |
+                                 ((uint32_t)pold[21u + bp] << 8) |
+                                 ((uint32_t)pold[22u + bp] << 16) |
+                                 ((uint32_t)pold[23u + bp] << 24);
+                    } else if (ty != 2u) {
+                        return __LINE__;
+                    }
+                    bp += 4u + ln;
+                }
+                if (bp != body) return __LINE__;
+                policy_checks = checks;
+            }
             memcpy(msg, "shell-policy-v1", 15);
             memcpy(msg + 15, pold, 16u + body);
             msglen = 15u + 16u + body;
@@ -585,6 +645,10 @@ static int verify_metadata(const uint8_t *meta)
                 shell_wipe(rk, sizeof(rk));
                 shell_wipe(rik, sizeof(rik));
                 shell_wipe(mac, sizeof(mac));
+                return __LINE__;
+            }
+            if (!stub_risk_check(rk, kp, policy_checks)) {
+                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                 return __LINE__;
             }
             if (pl->cipher_id == 1u) {

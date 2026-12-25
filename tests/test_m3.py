@@ -56,6 +56,27 @@ class M3Tests(unittest.TestCase):
             WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9")),
             capture_output=True, text=True, timeout=120)
 
+    def test_policy_body_checks_tlv(self):
+        import struct
+        out = self._pack("body.exe", 1, "policy")
+        data = out.read_bytes()
+        pe = __import__("builder.pe", fromlist=["parse_pe"]).parse_pe(data)
+        sh = pe.sections[-1]
+        meta_off = sh.raw_offset + 0x10000
+        meta_size = struct.unpack_from("<I", data, meta_off + 8)[0]
+        count = struct.unpack_from("<I", data, meta_off + 12)[0]
+        poff = None
+        for i in range(count):
+            t, _, off, _sz, _crc = struct.unpack_from("<HHIII", data, meta_off + 32 + i * 16)
+            if t == 0x000E:
+                poff = meta_off + off
+                break
+        self.assertIsNotNone(poff)
+        body_size = struct.unpack_from("<I", data, poff + 12)[0]
+        self.assertEqual(body_size, 8)
+        ty, ln, checks = struct.unpack_from("<HHI", data, poff + 16)
+        self.assertEqual((ty, ln, checks), (1, 4, 3))
+
     def test_policy_current_key_before_window(self):
         out = self._pack("v1cur.exe", 1, "policy")
         self.assertEqual(self._run64(out).returncode, 42)
