@@ -28,7 +28,7 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | `STUB_HASH`（SHA-256 覆盖 Stub 映像 0x10000 字节） | ✅ |
 | OEP 直接 `jmp rel32`（Builder 回填；无需 IBT endbr） | ✅ |
 | 载荷加密/压缩、IAT/重定位还原、依赖加载 | ✅ M1b（AES-256-GCM + LZSS） |
-| 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、S14 复验 | ✅ M2a（CFG 未注册；见限制） |
+| 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、资源目录、S14 复验 | ✅ M2a（CFG 未启用；见限制） |
 | CFG 注册、延迟/Bound 导入 | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
 | 反调试、RiskVector、策略下限/公钥窗口、受控失败 | ⏳ M3 |
@@ -130,7 +130,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 # 若环境有 GNU make，也可用：make test
 ```
 
-覆盖（当前共 47 项）：
+覆盖（当前共 50 项）：
 
 - PE 结构：新增 `.shl`、入口、原数据目录保留、SizeOfImage/Headers；
 - 元数据：TLV 集合、CRC 例外、content hash、签名、策略签名、RT_MAC、STUB_HASH；
@@ -142,7 +142,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - M1a：Python/C++ 加壳的 OEP 区段密文与明文不同、Wine 运行仍退出 42、密文篡改因 GCM tag 失败被拒；GCM/KW 自测与 Python 对照；
 - M1b：原区段明文被清零、AES-GCM 全量载荷加解密、LZSS 压缩（`reserved=3`，样本载荷 4265→209 字节）、Stub 通过 `LdrLoadDll` 加载非默认 DLL（winmm）、IAT 重建；强制把加壳样本 `ImageBase` 改为 0x150000000 后由 Stub 应用原重定位仍退出 42；C++ CLI 用 `--m1b` 生成并运行通过；
 - x86：PE32 解析、x86 Stub 自举（Builder 重定位 119 项）、M0/M1b 运行、winmm 非默认 DLL、LZSS 压缩、C++ CLI x86 加壳运行；x86 测试需要可用的 32 位 Wine，本机通过临时 32 位 glibc 前缀运行通过；
-- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；LoadConfig 目录目标可加壳/运行（当前不启用 CFG）。
+- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；LoadConfig 目录目标可加壳/运行（当前不启用 CFG）；x64/x86 resource 样本通过 FindResourceW 验证资源可访问。
 
 测试使用 Wine 9.0（`WINEDLLOVERRIDES=winedbg.exe=d` 便于快速失败）；如未安装 Wine，端到端用例会跳过。
 

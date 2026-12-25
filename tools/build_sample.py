@@ -82,6 +82,46 @@ def build_tls_sample(outdir: Path, cc: Path, outname: str) -> None:
     print(f"sample TLS: {outdir / outname}")
 
 
+def build_resource_sample(outdir: Path, cc: Path, windres: Path, outname: str) -> None:
+    res_obj = outdir / (outname + ".res.o")
+    r = subprocess.run([str(windres), "-I", str(ROOT / "samples"), "-i", str(ROOT / "samples/sample_res.rc"),
+                        "-o", str(res_obj), "-O", "coff"], capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    cmd = [
+        str(cc), "-O2", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        "-nostdlib", "-s", "-Wl,--entry=mainCRTStartup", "-Wl,--subsystem,console",
+        "-Wl,--no-insert-timestamp", "-o", str(outdir / outname),
+        str(ROOT / "samples/sample_res.c"), str(res_obj), "-lkernel32",
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    print(f"sample RES: {outdir / outname}")
+
+
+def build_cfg_sample(outdir: Path, cc: Path, strip: Path, outname: str) -> None:
+    raw = outdir / (outname + ".raw.exe")
+    cmd = [
+        str(cc), "-O2", "-mguard=cf", "-Wl,--subsystem,console",
+        "-Wl,--no-insert-timestamp", "-o", str(raw),
+        str(ROOT / "samples/sample_cfg.c"), "-lkernel32",
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    r = subprocess.run([str(strip), "--strip-all", "-o", str(outdir / outname), str(raw)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    raw.unlink(missing_ok=True)
+    print(f"sample CFG: {outdir / outname}")
+
+
 def main() -> int:
     outdir = ROOT / "build/samples"
     outdir.mkdir(parents=True, exist_ok=True)
@@ -104,6 +144,9 @@ def main() -> int:
         compile_one(outdir, CC32, outname, srcname, libs)
     build_tls_sample(outdir, CC64, "sample_tls.exe")
     build_tls_sample(outdir, CC32, "sample_tls_x86.exe")
+    build_resource_sample(outdir, CC64, TOOLCHAIN / "x86_64-w64-mingw32-windres", "sample_res.exe")
+    build_resource_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-windres", "sample_res_x86.exe")
+    build_cfg_sample(outdir, CC64, TOOLCHAIN / "x86_64-w64-mingw32-strip", "sample_cfg.exe")
     return 0
 
 

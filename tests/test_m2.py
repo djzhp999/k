@@ -70,6 +70,9 @@ class M2Tests(unittest.TestCase):
         cls.s_eh = ROOT / "build/samples/sample_eh.exe"
         cls.s_tls = ROOT / "build/samples/sample_tls.exe"
         cls.s_tls32 = ROOT / "build/samples/sample_tls_x86.exe"
+        cls.s_res = ROOT / "build/samples/sample_res.exe"
+        cls.s_res32 = ROOT / "build/samples/sample_res_x86.exe"
+        cls.s_cfg = ROOT / "build/samples/sample_cfg.exe"
 
     def _run64(self, exe):
         if not self.wine64:
@@ -112,6 +115,21 @@ class M2Tests(unittest.TestCase):
         packer.pack_file(signed, out, mode="m1b")
         out_pe = parse_pe(out.read_bytes())
         self.assertEqual(out_pe.datadir(4), (0, 0))
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_resources_x64(self):
+        out = self.tmpdir / "res64.exe"
+        packer.pack_file(self.s_res, out, mode="m1b")
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_resources_x86(self):
+        out = self.tmpdir / "res32.exe"
+        packer.pack_file(self.s_res32, out, mode="m1b")
+        self.assertEqual(self._run32(out).returncode, 42)
+
+    def test_cfg_sample_runs_with_cfg_disabled(self):
+        out = self.tmpdir / "cfg.exe"
+        packer.pack_file(self.s_cfg, out, mode="m1b")
         self.assertEqual(self._run64(out).returncode, 42)
 
     def test_overlay_is_preserved_after_shell(self):
