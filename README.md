@@ -28,8 +28,8 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | `STUB_HASH`（SHA-256 覆盖 Stub 映像 0x10000 字节） | ✅ |
 | OEP 直接 `jmp rel32`（Builder 回填；无需 IBT endbr） | ✅ |
 | 载荷加密/压缩、IAT/重定位还原、依赖加载 | ✅ M1b（AES-256-GCM + LZSS） |
-| 异常表、TLS 启动回调、证书剥离、LoadConfig 兼容 | ✅ M2a（CFG 未注册；见限制） |
-| CFG 注册、Overlay、延迟/Bound 导入、S14 复验 | ⏳ M2b |
+| 异常表、TLS 启动回调、证书剥离、LoadConfig 兼容、S14 复验 | ✅ M2a（CFG 未注册；见限制） |
+| CFG 注册、Overlay、延迟/Bound 导入 | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
 | 反调试、RiskVector、策略下限/公钥窗口、受控失败 | ⏳ M3 |
 | VM Engine / Thunk / 异常透明函数 | ⏳ M4 |
@@ -180,12 +180,12 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 8.1 GUI 使用 M0/M1a/M1b 三档单选，默认 M1b；带 Exception/LoadConfig/CLR 的输入在 M1b 下会明确报错，可切到 M1a/M0（均非完整保护）。
 9. C++ Builder 与 Python Builder 均实现 M0/M1a/M1b 并保持测试一致；GUI 尚无反调试/VM/授权配置项。
 10. **与 v1.1 S8 的当前偏差**：M1b 在 EXE 入口由 Stub 调用 `LdrLoadDll` 加载静态依赖，并直接用 PEB 导出表解析函数；尚未按 v1.1 构造外层明文导入目录/壳私有 IAT（`.shd`）。该做法在本机 Wine 的 EXE 样本上已通过（含 winmm 非默认 DLL），但不满足文档对 DLL loader-lock 的约束；支持 DLL 前必须改回外层导入目录方案或调整文档。
-11. CFG 注册（当前 LoadConfig 被清零，CFG 不启用）、Overlay 保留、延迟/Bound 导入重建、S14 运行期复验、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持。
+11. CFG 注册（当前 LoadConfig 被清零，CFG 不启用）、Overlay 保留、延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持。
 
 ## 后续里程碑（按 v1.1 §9）
 
 - **M1 剩余/后续**：延迟/Bound 导入完整还原、DLL loader-lock 路径、外层头完整性。
-- **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、LoadConfig 兼容；**M2b 尚未完成**：CFG 注册、Overlay、延迟/Bound、S14 运行期复验、CLR 等。
+- **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、LoadConfig 兼容、S14 运行期复验；**M2b 尚未完成**：CFG 注册、Overlay、延迟/Bound、CLR 等。
 - **M1 已完成**：AES-GCM 全量载荷、LZSS 压缩、PEB API 解析、依赖加载、原区段恢复、重定位、IAT 重建（当前依赖加载采用 `LdrLoadDll`，见已知限制 10）。
 - **M2**：S10a/S9/S11/S12 与 S14；TLS EXE 回调、异常表、CFG/LoadConfig、资源/证书/内存头回写。
 - **M3**：RiskVector、策略下限/公钥窗口、受控失败、反调试。

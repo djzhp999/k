@@ -639,6 +639,16 @@ static int verify_metadata(const uint8_t *meta)
                     }
                 }
             }
+            /* S14: re-verify storage metadata RT_MAC and Stub image hash after
+             * all payload/section/exception/TLS work. */
+            {
+                int sh_i = find_tlv(refs, count, TLV_STUB_HASH);
+                if (sh_i < 0) return __LINE__;
+                shell_sha256(meta - SHELL_STUB_METADATA_OFFSET, se->stub_size, digest);
+                if (shell_ct_memcmp(digest, meta + refs[sh_i].offset, 32)) return __LINE__;
+                shell_hmac_sha256_meta(rik, 32, meta, size, rt_off, rt_len, mac);
+                if (shell_ct_memcmp(mac, meta + rt_off, 32)) return __LINE__;
+            }
             shell_wipe(rk, sizeof(rk));
             shell_wipe(rik, sizeof(rik));
             shell_wipe(mac, sizeof(mac));
