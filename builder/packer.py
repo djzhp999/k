@@ -2,6 +2,7 @@
 """M0 packer CLI: add .shl (stub image + signed metadata), redirect entry."""
 from __future__ import annotations
 import argparse
+import dataclasses
 import hashlib
 import json
 import os
@@ -13,7 +14,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from builder.lzss import compress as lzss_compress
 
-from .pe import parse_pe, check_m0_supported, new_section_rva, build_packed_pe
+from .pe import (parse_pe, check_m0_supported, new_section_rva, build_packed_pe,
+                 section_data_end)
 from . import metadata as md
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -224,7 +226,7 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     pe = parse_pe(data)
     if mode == "m1b":
         pe = _strip_certificate(pe)
-    check_m0_supported(pe)
+    check_m0_supported(pe, allow_overlay=(mode == "m1b"))
     tls_meta = None
     if mode == "m1b":
         tls_meta = _parse_tls(pe)
@@ -294,7 +296,16 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         shell_data = bytes(stub_img) + meta + b"\x00" * (blob_offset - (0x10000 + len(meta))) + blob
     else:
         shell_data = bytes(stub_img) + meta
-    packed = build_packed_pe(pe, shell_data, int(layout["entry_offset"]))
+    pack_pe = pe
+    overlay = b""
+    if mode == "m1b":
+        end = section_data_end(pe)
+        if len(pe.data) > end:
+            overlay = bytes(pe.data[end:])
+            pack_pe = dataclasses.replace(pe, data=bytes(pe.data[:end]))
+    packed = build_packed_pe(pack_pe, shell_data, int(layout["entry_offset"]))
+    if overlay:
+        packed += overlay
     # Re-parse the output as a basic structural sanity check.
     out_pe = parse_pe(packed)
     new = out_pe.sections[-1]

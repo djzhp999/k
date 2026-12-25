@@ -245,7 +245,7 @@ static PEInfo parse_pe(std::vector<uint8_t> data)
     return pe;
 }
 
-static void check_m0_supported(const PEInfo& pe)
+static void check_m0_supported(const PEInfo& pe, bool allow_overlay = false)
 {
     if (pe.x64) {
         if (pe.machine != 0x8664) throw PackError("PE32+ image is not AMD64");
@@ -262,7 +262,7 @@ static void check_m0_supported(const PEInfo& pe)
         if (s.rsize) end = std::max<uint64_t>(end, (uint64_t)s.roff + s.rsize);
         if (s.rsize && s.roff < pe.size_headers) throw PackError("section raw data overlaps headers");
     }
-    if (pe.data.size() > end) {
+    if (pe.data.size() > end && !allow_overlay) {
         for (size_t i = (size_t)end; i < pe.data.size(); i++)
             if (pe.data[i] != 0) throw PackError("E_OVERLAY_UNSUPPORTED: overlay data present");
     }
@@ -961,7 +961,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         auto input = read_file(inputPath);
         PEInfo pe = parse_pe(std::move(input));
         if (m1b) strip_certificate(pe);
-        check_m0_supported(pe);
+        check_m0_supported(pe, m1b);
         for (const auto& s : pe.sections)
             if (s.name == ".shl") throw PackError("input already contains .shl");
         if (!pe.x64) {
@@ -1047,7 +1047,19 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());
         }
-        auto packed = build_packed_pe(pe, shell, (uint32_t)SHELL_STUB_ENTRY_OFFSET);
+        PEInfo pack_pe = pe;
+        std::vector<uint8_t> overlay;
+        if (m1b) {
+            uint64_t end = pe.size_headers;
+            for (const auto& sec : pe.sections)
+                if (sec.rsize) end = std::max<uint64_t>(end, (uint64_t)sec.roff + sec.rsize);
+            if (pe.data.size() > end) {
+                overlay.assign(pe.data.begin() + (size_t)end, pe.data.end());
+                pack_pe.data.resize((size_t)end);
+            }
+        }
+        auto packed = build_packed_pe(pack_pe, shell, (uint32_t)SHELL_STUB_ENTRY_OFFSET);
+        if (!overlay.empty()) packed.insert(packed.end(), overlay.begin(), overlay.end());
         PEInfo outp = parse_pe(packed);
         if (outp.sections.back().name != ".shl") throw PackError("new section missing");
         if (outp.entry != rva + SHELL_STUB_ENTRY_OFFSET) throw PackError("entry patch failed");

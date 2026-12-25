@@ -114,6 +114,16 @@ class M2Tests(unittest.TestCase):
         self.assertEqual(out_pe.datadir(4), (0, 0))
         self.assertEqual(self._run64(out).returncode, 42)
 
+    def test_overlay_is_preserved_after_shell(self):
+        orig = self.s_exit.read_bytes()
+        overlay = b"OVERLAY-DATA-" * 100
+        src = self.tmpdir / "overlay.exe"
+        src.write_bytes(orig + overlay)
+        out = self.tmpdir / "overlay_m1b.exe"
+        packer.pack_file(src, out, mode="m1b")
+        self.assertTrue(out.read_bytes().endswith(overlay))
+        self.assertEqual(self._run64(out).returncode, 42)
+
     def test_loadconfig_directory_is_allowed(self):
         # A synthetic directory value is enough: the builder must zero it for
         # the Loader and restore the original header after payload restore.

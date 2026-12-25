@@ -28,8 +28,8 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | `STUB_HASH`（SHA-256 覆盖 Stub 映像 0x10000 字节） | ✅ |
 | OEP 直接 `jmp rel32`（Builder 回填；无需 IBT endbr） | ✅ |
 | 载荷加密/压缩、IAT/重定位还原、依赖加载 | ✅ M1b（AES-256-GCM + LZSS） |
-| 异常表、TLS 启动回调、证书剥离、LoadConfig 兼容、S14 复验 | ✅ M2a（CFG 未注册；见限制） |
-| CFG 注册、Overlay、延迟/Bound 导入 | ⏳ M2b |
+| 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、S14 复验 | ✅ M2a（CFG 未注册；见限制） |
+| CFG 注册、延迟/Bound 导入 | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
 | 反调试、RiskVector、策略下限/公钥窗口、受控失败 | ⏳ M3 |
 | VM Engine / Thunk / 异常透明函数 | ⏳ M4 |
@@ -130,7 +130,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 # 若环境有 GNU make，也可用：make test
 ```
 
-覆盖（当前共 46 项）：
+覆盖（当前共 47 项）：
 
 - PE 结构：新增 `.shl`、入口、原数据目录保留、SizeOfImage/Headers；
 - 元数据：TLV 集合、CRC 例外、content hash、签名、策略签名、RT_MAC、STUB_HASH；
@@ -142,7 +142,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - M1a：Python/C++ 加壳的 OEP 区段密文与明文不同、Wine 运行仍退出 42、密文篡改因 GCM tag 失败被拒；GCM/KW 自测与 Python 对照；
 - M1b：原区段明文被清零、AES-GCM 全量载荷加解密、LZSS 压缩（`reserved=3`，样本载荷 4265→209 字节）、Stub 通过 `LdrLoadDll` 加载非默认 DLL（winmm）、IAT 重建；强制把加壳样本 `ImageBase` 改为 0x150000000 后由 Stub 应用原重定位仍退出 42；C++ CLI 用 `--m1b` 生成并运行通过；
 - x86：PE32 解析、x86 Stub 自举（Builder 重定位 119 项）、M0/M1b 运行、winmm 非默认 DLL、LZSS 压缩、C++ CLI x86 加壳运行；x86 测试需要可用的 32 位 Wine，本机通过临时 32 位 glibc 前缀运行通过；
-- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；LoadConfig 目录目标可加壳/运行（当前不启用 CFG）。
+- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；LoadConfig 目录目标可加壳/运行（当前不启用 CFG）。
 
 测试使用 Wine 9.0（`WINEDLLOVERRIDES=winedbg.exe=d` 便于快速失败）；如未安装 Wine，端到端用例会跳过。
 
@@ -172,20 +172,20 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 1. 支持 x64 PE32+ 与 x86 PE32 EXE；不支持 DLL、ARM64。x86 构建强制使用输入镜像的首选 ImageBase（清除 DYNAMIC_BASE、清空外层重定位目录），因此 x86 暂不支持 ASLR/换基址加载；x86 Stub 由 Builder 重定位，非 Loader 可重定位。
 2. 拒绝 TLS 目录（包括无 raw data 的 TLS 回调；v1.1 的 EXE TLS 回调支持在 M2）。
 3. 拒绝证书表、Overlay、COFF 符号表；不支持带这些项的目标（M1/M2 补齐）。
-4. 当前支持三档：M0 明文；M1a 仅加密 OEP 区段（要求无重定位目录）；M1b 全量 AES-256-GCM + LZSS 压缩 + Stub 恢复区段/IAT/重定位/依赖。M1b 对非空 Exception、LoadConfig（CFG 当前被禁用）可加壳；CLR 仍拒绝。TLS 仅支持 EXE 进程启动回调列表且要求无 raw data/zero-fill；TLS raw data、DLL TLS、线程级回调由 Builder 拒绝。延迟/Bound 导入未做专门重建（Bound 的 IAT 会被普通解析覆盖），这些属于 M2b。x86 M1a 仍受“无重定位目录”限制；x86 M1b 可用。
+4. 当前支持三档：M0 明文；M1a 仅加密 OEP 区段（要求无重定位目录）；M1b 全量 AES-256-GCM + LZSS 压缩 + Stub 恢复区段/IAT/重定位/依赖。M1b 对非空 Exception、LoadConfig（CFG 当前被禁用）可加壳；CLR 仍拒绝。TLS 仅支持 EXE 进程启动回调列表且要求无 raw data/zero-fill；TLS raw data、DLL TLS、线程级回调由 Builder 拒绝。非证书 Overlay 会保留到壳区段之后；延迟/Bound 导入未做专门重建（Bound 的 IAT 会被普通解析覆盖），这些属于 M2b。x86 M1a 仍受“无重定位目录”限制；x86 M1b 可用。
 5. 未实现反调试、策略内容、授权、VM、阶段标记；仅验证 `POLICY_BLOB` 的结构/版本/签名。
 6. 未实现 `STAGE_MARKER` TLV；验证失败的诊断码通过 `ud2` 前的 `rax` 暴露（仅开发调试）。
-7. 外层 PE 头（入口点、区段表、数据目录、DllCharacteristics）不在元数据签名/`STUB_HASH` 覆盖范围内。M1b 把载荷区段清零，直接跳到尾部 `jmp OEP` 不会得到可执行代码；但外层头仍无签名，`OUTER_HEADER_HASH`/Authenticode 策略属于后续工作（v1.1 附录 A 第 7 项）。签名目标目前只支持剥离证书表（输出不再带 Authenticode 签名）；非证书 Overlay 仍被拒绝。
+7. 外层 PE 头（入口点、区段表、数据目录、DllCharacteristics）不在元数据签名/`STUB_HASH` 覆盖范围内。M1b 把载荷区段清零，直接跳到尾部 `jmp OEP` 不会得到可执行代码；但外层头仍无签名，`OUTER_HEADER_HASH`/Authenticode 策略属于后续工作（v1.1 附录 A 第 7 项）。签名目标会剥离证书表（输出不再带 Authenticode 签名）；非证书 Overlay 保留但位置会因头部增长/壳区段插入而变化。
 8. GUI 在本 Linux 环境仅完成编译/链接验证；Wine 无 X display 时无法创建窗口（`nodrv_CreateWindow`），GUI 的加壳核心与 CLI 已通过 Wine 测试。真实 Windows 上仍需人工确认窗口/文件对话框交互。
 8.1 GUI 使用 M0/M1a/M1b 三档单选，默认 M1b；带 Exception/LoadConfig/CLR 的输入在 M1b 下会明确报错，可切到 M1a/M0（均非完整保护）。
 9. C++ Builder 与 Python Builder 均实现 M0/M1a/M1b 并保持测试一致；GUI 尚无反调试/VM/授权配置项。
 10. **与 v1.1 S8 的当前偏差**：M1b 在 EXE 入口由 Stub 调用 `LdrLoadDll` 加载静态依赖，并直接用 PEB 导出表解析函数；尚未按 v1.1 构造外层明文导入目录/壳私有 IAT（`.shd`）。该做法在本机 Wine 的 EXE 样本上已通过（含 winmm 非默认 DLL），但不满足文档对 DLL loader-lock 的约束；支持 DLL 前必须改回外层导入目录方案或调整文档。
-11. CFG 注册（当前 LoadConfig 被清零，CFG 不启用）、Overlay 保留、延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持。
+11. CFG 注册（当前 LoadConfig 被清零，CFG 不启用）、延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持。
 
 ## 后续里程碑（按 v1.1 §9）
 
 - **M1 剩余/后续**：延迟/Bound 导入完整还原、DLL loader-lock 路径、外层头完整性。
-- **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、LoadConfig 兼容、S14 运行期复验；**M2b 尚未完成**：CFG 注册、Overlay、延迟/Bound、CLR 等。
+- **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、S14 运行期复验；**M2b 尚未完成**：CFG 注册、延迟/Bound、CLR 等。
 - **M1 已完成**：AES-GCM 全量载荷、LZSS 压缩、PEB API 解析、依赖加载、原区段恢复、重定位、IAT 重建（当前依赖加载采用 `LdrLoadDll`，见已知限制 10）。
 - **M2**：S10a/S9/S11/S12 与 S14；TLS EXE 回调、异常表、CFG/LoadConfig、资源/证书/内存头回写。
 - **M3**：RiskVector、策略下限/公钥窗口、受控失败、反调试。

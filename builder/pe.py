@@ -128,7 +128,7 @@ def parse_pe(data: bytes) -> PEInfo:
     )
 
 
-def check_m0_supported(pe: PEInfo) -> None:
+def check_m0_supported(pe: PEInfo, allow_overlay: bool = False) -> None:
     d = pe.data
     if pe.x64:
         if pe.machine != PE_FILE_MACHINE_AMD64:
@@ -153,7 +153,7 @@ def check_m0_supported(pe: PEInfo) -> None:
     for s in pe.sections:
         if s.raw_size:
             end = max(end, s.raw_offset + s.raw_size)
-    if len(d) > end:
+    if len(d) > end and not allow_overlay:
         trailing = d[end:]
         if any(b != 0 for b in trailing):
             raise ValueError("E_OVERLAY_UNSUPPORTED: overlay data present (M0)")
@@ -165,6 +165,14 @@ def check_m0_supported(pe: PEInfo) -> None:
     # placed strictly after original SizeOfImage.
     if pe.size_of_image == 0:
         raise ValueError("bad SizeOfImage")
+
+
+def section_data_end(pe: PEInfo) -> int:
+    end = pe.size_of_headers
+    for s in pe.sections:
+        if s.raw_size:
+            end = max(end, s.raw_offset + s.raw_size)
+    return end
 
 
 def new_section_rva(pe: PEInfo) -> int:
