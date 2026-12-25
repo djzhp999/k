@@ -127,9 +127,20 @@ class M2Tests(unittest.TestCase):
         packer.pack_file(self.s_res32, out, mode="m1b")
         self.assertEqual(self._run32(out).returncode, 42)
 
-    def test_cfg_sample_runs_with_cfg_disabled(self):
+    def test_cfg_shell_load_config_runs(self):
         out = self.tmpdir / "cfg.exe"
         packer.pack_file(self.s_cfg, out, mode="m1b")
+        src_pe = parse_pe(self.s_cfg.read_bytes())
+        out_pe = parse_pe(out.read_bytes())
+        self.assertNotEqual(out_pe.datadir(10), src_pe.datadir(10))
+        data = out.read_bytes()
+        shell = out_pe.sections[-1]
+        meta = data[shell.raw_offset + 0x10000:]
+        size = struct.unpack_from("<I", meta, 8)[0]
+        meta = meta[:size]
+        count = struct.unpack_from("<I", meta, 12)[0]
+        types = {struct.unpack_from("<H", meta, 32 + i * 16)[0] for i in range(count)}
+        self.assertIn(0x0011, types)
         self.assertEqual(self._run64(out).returncode, 42)
 
     def test_overlay_is_preserved_after_shell(self):
@@ -160,7 +171,7 @@ class M2Tests(unittest.TestCase):
             self.skipTest("Wine64 not available")
         env = dict(os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="winedbg.exe=d",
                    WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9"))
-        for src, want in ((self.s_eh, 42), (self.s_tls, 43)):
+        for src, want in ((self.s_eh, 42), (self.s_tls, 43), (self.s_cfg, 42)):
             out = self.tmpdir / ("cpp_" + src.stem + ".exe")
             r = run([self.wine64, str(ROOT / "dist/shellpack.exe"), str(src), str(out), "--m1b"], env=env)
             self.assertEqual(r.returncode, 0, r.stdout + r.stderr)

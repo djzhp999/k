@@ -163,6 +163,55 @@ def _parse_tls(pe):
     return meta
 
 
+def _parse_cfg(pe):
+    """Return a CFG shell-copy plan when LoadConfig enables Guard CF (x64)."""
+    if not pe.x64:
+        return None
+    lc_rva, lc_size = pe.datadir(10)
+    if not lc_rva and not lc_size:
+        return None
+    if not lc_rva or lc_size < (0x98 if pe.x64 else 0x60):
+        return None
+    off = _rva_to_raw(pe, lc_rva)
+    if off is None:
+        return None
+    d = pe.data
+    if pe.x64:
+        check_va, disp_va, table_va, count, flags, table_off = (
+            struct.unpack_from("<Q", d, off + 112)[0],
+            struct.unpack_from("<Q", d, off + 120)[0],
+            struct.unpack_from("<Q", d, off + 128)[0],
+            struct.unpack_from("<Q", d, off + 136)[0],
+            struct.unpack_from("<I", d, off + 144)[0],
+            128,
+        )
+    else:
+        check_va, disp_va, table_va, count, flags, table_off = (
+            struct.unpack_from("<I", d, off + 72)[0],
+            struct.unpack_from("<I", d, off + 76)[0],
+            struct.unpack_from("<I", d, off + 80)[0],
+            struct.unpack_from("<I", d, off + 84)[0],
+            struct.unpack_from("<I", d, off + 88)[0],
+            80,
+        )
+    if not (flags & 0x100) or table_va == 0 or count == 0 or count > 0x100000:
+        return None
+    if table_va < pe.image_base:
+        raise ValueError("E_CFG_UNSUPPORTED: Guard CF table address below image base")
+    table_rva = table_va - pe.image_base
+    table_raw = _rva_to_raw(pe, table_rva)
+    if table_raw is None or table_raw + count * 4 > len(d):
+        raise ValueError("E_CFG_UNSUPPORTED: Guard CF function table not in image")
+    table = bytes(d[table_raw:table_raw + count * 4])
+    def to_rva(va):
+        if va < pe.image_base or va >= pe.image_base + pe.size_of_image:
+            return 0
+        return va - pe.image_base
+    return dict(lc_rva=lc_rva, lc_size=lc_size, lc_copy=bytearray(d[off:off + lc_size]),
+                table=table, table_off=table_off, check_rva=to_rva(check_va),
+                dispatch_rva=to_rva(disp_va), flags=flags)
+
+
 def _strip_certificate(pe):
     off, size = pe.datadir(4)
     if not off and not size:
@@ -228,8 +277,17 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         pe = _strip_certificate(pe)
     check_m0_supported(pe, allow_overlay=(mode == "m1b"))
     tls_meta = None
+    cfg = None
     if mode == "m1b":
         tls_meta = _parse_tls(pe)
+        cfg = _parse_cfg(pe)
+        if cfg is not None:
+            # The shell LoadConfig copy uses absolute VAs; force the preferred base.
+            dd = bytearray(pe.data)
+            struct.pack_into("<H", dd, pe.opt + 70,
+                             struct.unpack_from("<H", dd, pe.opt + 70)[0] & ~0x40)
+            struct.pack_into("<II", dd, pe.data_dir_offset + 5 * 8, 0, 0)
+            pe.data = dd
     elif pe.datadir(9) != (0, 0):
         raise ValueError("E_TLS_UNSUPPORTED: TLS is only supported in M1b")
     if not pe.x64:
@@ -266,19 +324,40 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         pe, payload_override, pek_override, salt_override = _prepare_m1a(pe, keys)
     elif mode == "m1b":
         pe, payload_override, pek_override, salt_override, blob = _prepare_m1b(pe, keys)
-        # First pass determines metadata size; payload blob is placed right after
-        # metadata in the shell section. The second pass signs the final fields.
+        loadcfg_meta = None
+        if cfg is not None:
+            loadcfg_meta = struct.pack("<IIIIIIII", 1, cfg["lc_size"], cfg["lc_rva"],
+                                       cfg["lc_size"], cfg["check_rva"],
+                                       cfg["dispatch_rva"], 1, 0)
+        # First pass determines metadata size; payload blob, CFG table and
+        # LoadConfig copy are placed after metadata in the shell section.
         meta1 = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                   payload_override=payload_override,
                                   pek_override=pek_override, salt_override=salt_override,
-                                  tls_meta=tls_meta)
+                                  tls_meta=tls_meta, loadcfg_meta=loadcfg_meta)
         blob_offset = ((0x10000 + len(meta1) + 15) // 16) * 16
+        cfg_table_rva = cfg_lc_rva = 0
+        if cfg is not None:
+            cfg_table_offset = ((blob_offset + len(blob) + 15) // 16) * 16
+            cfg_lc_offset = ((cfg_table_offset + len(cfg["table"]) + 15) // 16) * 16
+            cfg_table_rva = rva + cfg_table_offset
+            cfg_lc_rva = rva + cfg_lc_offset
+            table_va = pe.image_base + cfg_table_rva
+            fmt = "<Q" if pe.x64 else "<I"
+            struct.pack_into(fmt, cfg["lc_copy"], cfg["table_off"], table_va)
+            loadcfg_meta = struct.pack("<IIIIIIII", cfg_lc_rva, cfg["lc_size"],
+                                       cfg["lc_rva"], cfg["lc_size"],
+                                       cfg["check_rva"], cfg["dispatch_rva"], 1, 0)
+            dd = bytearray(pe.data)
+            struct.pack_into("<II", dd, pe.data_dir_offset + 10 * 8,
+                             cfg_lc_rva, cfg["lc_size"])
+            pe.data = dd
         payload_override = dict(payload_override)
         payload_override["rva"] = rva + blob_offset
         meta = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                  payload_override=payload_override,
                                  pek_override=pek_override, salt_override=salt_override,
-                                 tls_meta=tls_meta)
+                                 tls_meta=tls_meta, loadcfg_meta=loadcfg_meta)
         if len(meta) != len(meta1):
             raise ValueError("E_M1b: metadata size changed between passes")
     elif mode != "m0":
@@ -294,6 +373,13 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     if blob is not None:
         blob_offset = ((0x10000 + len(meta) + 15) // 16) * 16
         shell_data = bytes(stub_img) + meta + b"\x00" * (blob_offset - (0x10000 + len(meta))) + blob
+        if cfg is not None:
+            cfg_table_offset = ((blob_offset + len(blob) + 15) // 16) * 16
+            cfg_lc_offset = ((cfg_table_offset + len(cfg["table"]) + 15) // 16) * 16
+            shell_data += b"\x00" * (cfg_table_offset - len(shell_data))
+            shell_data += cfg["table"]
+            shell_data += b"\x00" * (cfg_lc_offset - len(shell_data))
+            shell_data += bytes(cfg["lc_copy"])
     else:
         shell_data = bytes(stub_img) + meta
     pack_pe = pe

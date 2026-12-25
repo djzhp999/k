@@ -130,6 +130,7 @@ typedef struct __attribute__((packed)) {
 #define TLV_RT_MAC          0x0016u
 #define TLV_SIGNATURE       0x0017u
 #define TLV_WRAPPED_PEK     0x0018u
+#define TLV_LOAD_CONFIG_META 0x0011u
 #define TLV_DEVICE_BIND     0x0019u
 #define TLV_STAGE_MARKER    0x001Au
 
@@ -363,6 +364,18 @@ static int stub_decrypt_payload(const uint8_t *meta, const TlvRef *refs,
     return ok;
 }
 
+#if SHELL_ARCH_X64
+static int stub_write_saved_ptr(uint64_t image_base, uint32_t rva, uintptr_t value)
+{
+    void *p = (void *)(uintptr_t)(image_base + rva);
+    uint32_t old = 0;
+    if (shell_protect_memory(p, sizeof(value), 0x04u, &old) != 0) return 0;
+    memcpy(p, &value, sizeof(value));
+    if (shell_protect_memory(p, sizeof(value), old, NULL) != 0) return 0;
+    return 1;
+}
+#endif
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -426,6 +439,7 @@ static int verify_metadata(const uint8_t *meta)
         if (e->type == TLV_POLICY_BLOB && e->size < 16u + 64u) return __LINE__;
         if (e->type == TLV_SECTION_TABLE && e->size < 4u) return __LINE__;
         if (e->type == TLV_TLS_META && e->size < 16u) return __LINE__;
+        if (e->type == TLV_LOAD_CONFIG_META && e->size != 32u) return __LINE__;
         refs[i].type = e->type;
         refs[i].flags = e->entry_flags;
         refs[i].offset = e->offset;
@@ -582,11 +596,40 @@ static int verify_metadata(const uint8_t *meta)
                     int dd_i = find_tlv(refs, count, TLV_DATADIR_TABLE);
                     int ex_i = find_tlv(refs, count, TLV_EXCEPTION_META);
                     int tls_i = find_tlv(refs, count, TLV_TLS_META);
+                    int lc_i = find_tlv(refs, count, TLV_LOAD_CONFIG_META);
                     if (sec_i < 0 || imp_i < 0 || rel_i < 0 || dd_i < 0 || ex_i < 0) {
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
                     }
                     uint64_t image_base = stub_image_base();
+#if SHELL_ARCH_X64
+                    uint32_t cfg_check_rva = 0, cfg_dispatch_rva = 0;
+                    uintptr_t saved_check = 0, saved_dispatch = 0;
+                    int cfg_copy = 0;
+                    if (lc_i >= 0) {
+                        const uint8_t *lc = meta + refs[lc_i].offset;
+                        uint32_t rva_cfg = 0, flags_cfg = 0;
+                        memcpy(&rva_cfg, lc + 16, 4);
+                        memcpy(&cfg_dispatch_rva, lc + 20, 4);
+                        memcpy(&flags_cfg, lc + 24, 4);
+                        cfg_check_rva = rva_cfg;
+                        if (flags_cfg & 1u) {
+                            if (cfg_check_rva && !stub_rva_fits(cfg_check_rva, sizeof(uintptr_t))) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            if (cfg_dispatch_rva && !stub_rva_fits(cfg_dispatch_rva, sizeof(uintptr_t))) {
+                                shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                                return __LINE__;
+                            }
+                            if (cfg_check_rva) memcpy(&saved_check, (const void *)(uintptr_t)(image_base + cfg_check_rva), sizeof(uintptr_t));
+                            if (cfg_dispatch_rva) memcpy(&saved_dispatch, (const void *)(uintptr_t)(image_base + cfg_dispatch_rva), sizeof(uintptr_t));
+                            cfg_copy = 1;
+                        }
+                    }
+#else
+                    (void)lc_i;
+#endif
                     uint8_t *blob = (uint8_t *)(uintptr_t)(image_base + pl->payload_rva);
                     uint8_t *decoded = NULL;
                     uint8_t *restore_ptr = blob;
@@ -615,6 +658,20 @@ static int verify_metadata(const uint8_t *meta)
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
                     }
+#if SHELL_ARCH_X64
+                    if (cfg_copy) {
+                        if (cfg_check_rva && saved_check && !stub_write_saved_ptr(image_base, cfg_check_rva, saved_check)) {
+                            if (decoded) shell_free_pages(decoded);
+                            shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                            return __LINE__;
+                        }
+                        if (cfg_dispatch_rva && saved_dispatch && !stub_write_saved_ptr(image_base, cfg_dispatch_rva, saved_dispatch)) {
+                            if (decoded) shell_free_pages(decoded);
+                            shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                            return __LINE__;
+                        }
+                    }
+#endif
                     if (!shell_register_exceptions(meta + refs[ex_i].offset, refs[ex_i].size)) {
                         if (decoded) shell_free_pages(decoded);
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));

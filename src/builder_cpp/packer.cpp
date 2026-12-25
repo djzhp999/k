@@ -38,6 +38,7 @@ static constexpr uint16_t T_IMAGE_SIZE = 0x0005;
 static constexpr uint16_t T_DATADIR_TABLE = 0x0006;
 static constexpr uint16_t T_IMPORT_META = 0x0007;
 static constexpr uint16_t T_TLS_META = 0x0008;
+static constexpr uint16_t T_LOAD_CONFIG_META = 0x0011;
 static constexpr uint16_t T_EXCEPTION_META = 0x0009;
 static constexpr uint16_t T_RELOC_META = 0x000A;
 static constexpr uint16_t T_KDF_PARAMS = 0x000D;
@@ -515,7 +516,8 @@ struct M1aContext {
 
 static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
                                   const std::vector<uint8_t>& stub_hash, uint32_t stub_rva,
-                                  const M1aContext *m1a, const std::vector<uint8_t> *tls_meta)
+                                  const M1aContext *m1a, const std::vector<uint8_t> *tls_meta,
+                                  const std::vector<uint8_t> *loadcfg_meta)
 {
     std::vector<TlvIn> tlvs;
     auto add = [&](uint16_t t, std::vector<uint8_t> d) {
@@ -603,6 +605,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     auto wrapped = aes_key_wrap_256(kek, pek);
     add(T_WRAPPED_PEK, wrapped);
     if (tls_meta && !tls_meta->empty()) add(T_TLS_META, *tls_meta);
+    if (loadcfg_meta && !loadcfg_meta->empty()) add(T_LOAD_CONFIG_META, *loadcfg_meta);
 
     add(T_STUB_HASH, stub_hash);
     add(T_RT_MAC, std::vector<uint8_t>(32, 0));
@@ -845,6 +848,47 @@ static bool lzss_compress(const std::vector<uint8_t>& in, std::vector<uint8_t>& 
     return out.size() < n;
 }
 
+struct CfgCopy {
+    std::vector<uint8_t> lc_copy;
+    std::vector<uint8_t> table;
+    uint32_t lc_rva = 0, lc_size = 0;
+    uint32_t check_rva = 0, dispatch_rva = 0;
+    size_t table_off = 0;
+};
+
+static bool parse_loadcfg(const PEInfo& pe, CfgCopy& out)
+{
+    if (!pe.x64) return false;
+    uint32_t lc_rva = pe.dirs[10].first, lc_size = pe.dirs[10].second;
+    if (!lc_rva && !lc_size) return false;
+    if (!lc_rva || lc_size < 0x98) throw PackError("E_CFG_UNSUPPORTED: malformed LoadConfig directory");
+    uint32_t raw = 0;
+    if (!rva_to_raw(pe, lc_rva, raw)) throw PackError("E_CFG_UNSUPPORTED: LoadConfig not in a section");
+    uint64_t check_va = rd64(pe.data, raw + 112);
+    uint64_t dispatch_va = rd64(pe.data, raw + 120);
+    uint64_t table_va = rd64(pe.data, raw + 128);
+    uint64_t count = rd64(pe.data, raw + 136);
+    uint32_t flags = rd32(pe.data, raw + 144);
+    if (!(flags & 0x100u) || !table_va || count == 0 || count > 0x100000ULL) return false;
+    if (table_va < pe.image_base) throw PackError("E_CFG_UNSUPPORTED: Guard CF table below image base");
+    uint32_t table_rva = (uint32_t)(table_va - pe.image_base);
+    uint32_t table_raw = 0;
+    if (!rva_to_raw(pe, table_rva, table_raw) ||
+        (uint64_t)table_raw + count * 4u > pe.data.size())
+        throw PackError("E_CFG_UNSUPPORTED: Guard CF function table not in image");
+    out.lc_rva = lc_rva; out.lc_size = lc_size;
+    out.lc_copy.assign(pe.data.begin() + raw, pe.data.begin() + raw + lc_size);
+    out.table.assign(pe.data.begin() + table_raw, pe.data.begin() + table_raw + (size_t)count * 4u);
+    out.table_off = 128;
+    auto to_rva = [&](uint64_t va) -> uint32_t {
+        if (va < pe.image_base || va >= pe.image_base + pe.size_image) return 0;
+        return (uint32_t)(va - pe.image_base);
+    };
+    out.check_rva = to_rva(check_va);
+    out.dispatch_rva = to_rva(dispatch_va);
+    return true;
+}
+
 static std::vector<uint8_t> parse_tls(const PEInfo& pe)
 {
     uint32_t rva = pe.dirs[9].first, size = pe.dirs[9].second;
@@ -964,8 +1008,10 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         check_m0_supported(pe, m1b);
         for (const auto& s : pe.sections)
             if (s.name == ".shl") throw PackError("input already contains .shl");
-        if (!pe.x64) {
-            // The x86 Stub is Builder-relocated and not Loader-relocatable.
+        CfgCopy cfg;
+        bool cfg_found = m1b && parse_loadcfg(pe, cfg);
+        if (!pe.x64 || cfg_found) {
+            // The x86 Stub and CFG shell LoadConfig copy use absolute VAs.
             // Force loading at the input's preferred ImageBase.
             wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) & ~0x40u));
             wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8, 0);
@@ -1028,21 +1074,56 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         std::vector<uint8_t> sh(stub_hash, stub_hash + 32);
         std::vector<uint8_t> meta, shell;
         if (m1b) {
-            auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta);
+            std::vector<uint8_t> lc_placeholder, lc_actual;
+            if (cfg_found) {
+                add32(lc_placeholder, 1); add32(lc_placeholder, cfg.lc_size);
+                add32(lc_placeholder, cfg.lc_rva); add32(lc_placeholder, cfg.lc_size);
+                add32(lc_placeholder, cfg.check_rva); add32(lc_placeholder, cfg.dispatch_rva);
+                add32(lc_placeholder, 1); add32(lc_placeholder, 0);
+            }
+            auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
+                               cfg_found ? &lc_placeholder : nullptr);
             uint64_t blob_offset = align_up(0x10000u + meta1.size(), 16u);
             uint64_t blob_rva64 = (uint64_t)rva + blob_offset;
             if (blob_rva64 > 0xFFFFFFFFULL) throw PackError("E_M1b: blob RVA overflow");
+            uint64_t cfg_table_offset = 0, cfg_lc_offset = 0;
+            uint32_t cfg_table_rva = 0, cfg_lc_rva = 0;
+            if (cfg_found) {
+                cfg_table_offset = align_up(blob_offset + m1actx.blob.size(), 16u);
+                cfg_lc_offset = align_up(cfg_table_offset + cfg.table.size(), 16u);
+                if ((uint64_t)rva + cfg_lc_offset > 0xFFFFFFFFULL)
+                    throw PackError("E_CFG_UNSUPPORTED: CFG shell data RVA overflow");
+                cfg_table_rva = (uint32_t)((uint64_t)rva + cfg_table_offset);
+                cfg_lc_rva = (uint32_t)((uint64_t)rva + cfg_lc_offset);
+                uint64_t table_va = pe.image_base + cfg_table_rva;
+                std::memcpy(cfg.lc_copy.data() + cfg.table_off, &table_va, 8);
+                add32(lc_actual, cfg_lc_rva); add32(lc_actual, cfg.lc_size);
+                add32(lc_actual, cfg.lc_rva); add32(lc_actual, cfg.lc_size);
+                add32(lc_actual, cfg.check_rva); add32(lc_actual, cfg.dispatch_rva);
+                add32(lc_actual, 1); add32(lc_actual, 0);
+                wr32(pe.data, pe.opt + pe.data_dir_offset + 10 * 8, cfg_lc_rva);
+                wr32(pe.data, pe.opt + pe.data_dir_offset + 10 * 8 + 4, cfg.lc_size);
+            }
             m1actx.payload.rva = (uint32_t)blob_rva64;
-            meta = _pack(pe, keys, sh, rva, &m1actx, &tls_meta);
+            meta = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
+                         cfg_found ? &lc_actual : nullptr);
             if (meta.size() != meta1.size()) throw PackError("E_M1b: metadata size changed");
-            shell.reserve((size_t)blob_offset + m1actx.blob.size());
+            shell.reserve((size_t)cfg_lc_offset + cfg.lc_copy.size() + 0x1000);
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());
             if (shell.size() > blob_offset) throw PackError("E_M1b: metadata overruns blob offset");
             shell.resize((size_t)blob_offset, 0);
             shell.insert(shell.end(), m1actx.blob.begin(), m1actx.blob.end());
+            if (cfg_found) {
+                if (shell.size() > cfg_table_offset) throw PackError("E_CFG: shell layout overrun");
+                shell.resize((size_t)cfg_table_offset, 0);
+                shell.insert(shell.end(), cfg.table.begin(), cfg.table.end());
+                if (shell.size() > cfg_lc_offset) throw PackError("E_CFG: table overrun");
+                shell.resize((size_t)cfg_lc_offset, 0);
+                shell.insert(shell.end(), cfg.lc_copy.begin(), cfg.lc_copy.end());
+            }
         } else {
-            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr);
+            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr, nullptr);
             shell.reserve(stub.size() + meta.size());
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());

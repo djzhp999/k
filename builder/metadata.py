@@ -37,6 +37,7 @@ TLV_IMAGE_SIZE = 0x0005
 TLV_DATADIR_TABLE = 0x0006
 TLV_IMPORT_META = 0x0007
 TLV_TLS_META = 0x0008
+TLV_LOAD_CONFIG_META = 0x0011
 TLV_EXCEPTION_META = 0x0009
 TLV_RELOC_META = 0x000A
 TLV_VM_ENTRY_TABLE = 0x000B
@@ -137,7 +138,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
                    payload_override: dict | None = None,
                    pek_override: bytes | None = None,
                    salt_override: bytes | None = None,
-                   tls_meta: bytes | None = None) -> bytes:
+                   tls_meta: bytes | None = None,
+                   loadcfg_meta: bytes | None = None) -> bytes:
     keys = keys or load_keys()
     stub_entry_offset = int(layout["entry_offset"])
     metadata_offset = int(layout["metadata_offset"])
@@ -227,6 +229,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
     ]
     if tls_meta is not None:
         items.append((TLV_TLS_META, bytes(tls_meta)))
+    if loadcfg_meta is not None:
+        items.append((TLV_LOAD_CONFIG_META, bytes(loadcfg_meta)))
     data, metadata_size, offsets = _pack_tlvs(items)
     count = len(items)
     header = struct.pack(
