@@ -88,7 +88,7 @@ def main() -> int:
     if gui.exists():
         shutil.copy2(gui, dist / "shellpack-gui.exe")
     for name in ("release_priv.bin", "release_pub.bin", "policy_priv.bin",
-                 "policy_pub.bin", "rk.bin"):
+                 "policy_pub.bin", "policy_next_priv.bin", "policy_next_pub.bin", "rk.bin"):
         shutil.copy2(ROOT / "keys" / name, data / name)
     shutil.copy2(ROOT / "build/stub/stub_image.bin", data / "stub_image.bin")
     shutil.copy2(ROOT / "build/stub/stub_image_x86.bin", data / "stub_image_x86.bin")

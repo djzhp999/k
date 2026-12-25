@@ -9,25 +9,25 @@
   "sections": [
     {
       "name": ".text",
-      "vsize": 46524,
+      "vsize": 46716,
       "vaddr": 4096,
-      "rsize": 46592,
+      "rsize": 47104,
       "roff": 1024
     },
     {
       "name": ".rdata",
-      "vsize": 3344,
+      "vsize": 3408,
       "vaddr": 53248,
       "rsize": 3584,
-      "roff": 47616
+      "roff": 48128
     },
     {
       "name": ".buildid",
       "vsize": 53,
       "vaddr": 57344,
       "rsize": 512,
-      "roff": 51200
+      "roff": 51712
     }
   ],
-  "stub_exe_size": 54272
+  "stub_exe_size": 55296
 }

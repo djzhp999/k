@@ -20,6 +20,8 @@ FORMAT_VERSION = 2
 MIN_POLICY_VERSION = 1
 MIN_REVOCATION_VERSION = 1
 RK_SCHEME = 1
+POLICY_KEY_SWITCH_START = 2
+POLICY_KEY_SWITCH_END = 4
 
 
 def _read_or_make_key(name: str) -> tuple[bytes, bytes]:
@@ -49,7 +51,7 @@ def _c_array(name: str, data: bytes) -> str:
 def main() -> int:
     KEYS.mkdir(parents=True, exist_ok=True)
     keys: dict[str, tuple[bytes, bytes]] = {}
-    for name in ("release", "policy", "auth"):
+    for name in ("release", "policy", "policy_next", "auth"):
         keys[name] = _read_or_make_key(name)
 
     rk_path = KEYS / "rk.bin"
@@ -85,9 +87,12 @@ def main() -> int:
         "#define SHELL_MIN_POLICY_VERSION %d" % MIN_POLICY_VERSION,
         "#define SHELL_MIN_REVOCATION_VERSION %d" % MIN_REVOCATION_VERSION,
         "#define SHELL_RK_SCHEME_ID %d" % RK_SCHEME,
+        "#define SHELL_POLICY_KEY_SWITCH_START %d" % POLICY_KEY_SWITCH_START,
+        "#define SHELL_POLICY_KEY_SWITCH_END %d" % POLICY_KEY_SWITCH_END,
         "",
         _c_array("SHELL_RELEASE_PUBKEY", keys["release"][1]),
         _c_array("SHELL_POLICY_PUBKEY", keys["policy"][1]),
+        _c_array("SHELL_POLICY_NEXT_PUBKEY", keys["policy_next"][1]),
         _c_array("SHELL_AUTH_PUBKEY", keys["auth"][1]),
         "static const unsigned char SHELL_RK_SHARDS[4][32] = {",
     ]

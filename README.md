@@ -30,6 +30,8 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | 载荷加密/压缩、IAT/重定位还原、依赖加载 | ✅ M1b（AES-256-GCM + LZSS） |
 | 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、资源目录、S14 复验 | ✅ M2a |
 | CFG 壳内 LoadConfig 副本 | ✅（x64/x86；真实 Windows 强制执行未在本环境验证） |
+| 策略公钥轮换窗口 | ✅ M3a（当前/下一版策略公钥，窗口 2..4） |
+| 受控失败 | ✅ M3a（NtTerminateProcess 退出码，无法解析时回退 ud2） |
 | 延迟/Bound 导入、CLR | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
 | 反调试、RiskVector、策略下限/公钥窗口、受控失败 | ⏳ M3 |
@@ -108,7 +110,7 @@ echo $?   # 期望 42（与未加壳样本一致）
 ```
 
 Windows 上直接运行 **`dist\shellpack-gui.exe`**：输入/输出选择框 + “开始加壳”按钮。
-`data\` 目录必须与 GUI 可执行文件同目录，里面是当前开发密钥、`stub_image.bin`、`stub_image_x86.bin` 与 `stub_x86_relocs.bin`（共 8 个文件）。也支持把这 8 个文件直接放在 exe 同目录，不需 `data` 子目录；`build_cpp.py` 会同时给 `dist/` 和 `build/cpp/` 生成 `data/`。
+`data\` 目录必须与 GUI 可执行文件同目录，里面是当前开发密钥、`stub_image.bin`、`stub_image_x86.bin` 与 `stub_x86_relocs.bin`（8 个必需文件）；发布包另外带 `policy_next_{priv,pub}.bin` 用于策略轮换测试/下一版策略签名（共 10 个文件）。也支持把这 10 个文件直接放在 exe 同目录；`build_cpp.py` 会同时给 `dist/` 和 `build/cpp/` 生成 `data/`。
 命令行等价方式：
 
 ```bat
@@ -131,7 +133,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 # 若环境有 GNU make，也可用：make test
 ```
 
-覆盖（当前共 51 项）：
+覆盖（当前共 57 项）：
 
 - PE 结构：新增 `.shl`、入口、原数据目录保留、SizeOfImage/Headers；
 - 元数据：TLV 集合、CRC 例外、content hash、签名、策略签名、RT_MAC、STUB_HASH；
@@ -143,7 +145,8 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - M1a：Python/C++ 加壳的 OEP 区段密文与明文不同、Wine 运行仍退出 42、密文篡改因 GCM tag 失败被拒；GCM/KW 自测与 Python 对照；
 - M1b：原区段明文被清零、AES-GCM 全量载荷加解密、LZSS 压缩（`reserved=3`，样本载荷 4265→209 字节）、Stub 通过 `LdrLoadDll` 加载非默认 DLL（winmm）、IAT 重建；强制把加壳样本 `ImageBase` 改为 0x150000000 后由 Stub 应用原重定位仍退出 42；C++ CLI 用 `--m1b` 生成并运行通过；
 - x86：PE32 解析、x86 Stub 自举（Builder 重定位 119 项）、M0/M1b 运行、winmm 非默认 DLL、LZSS 压缩、C++ CLI x86 加壳运行；x86 测试需要可用的 32 位 Wine，本机通过临时 32 位 glibc 前缀运行通过；
-- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；x64/x86 CFG 目标使用壳内 LoadConfig 副本/Guard CF 表，Stub 保留 Loader 写入的 CFG 指针；x64/x86 resource 样本通过 FindResourceW 验证资源可访问；S14 运行期复验。
+- M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；x64/x86 CFG 目标使用壳内 LoadConfig 副本/Guard CF 表，Stub 保留 Loader 写入的 CFG 指针；x64/x86 resource 样本通过 FindResourceW 验证资源可访问；S14 运行期复验；
+- M3a：策略版本 1 用当前策略公钥，版本 2/3 接受当前或下一版，版本 >=4 只接受下一版；策略窗口前后签名错误由 Builder/Stub 拒绝；篡改导致受控失败退出码非零，不再返回成功。
 
 测试使用 Wine 9.0（`WINEDLLOVERRIDES=winedbg.exe=d` 便于快速失败）；如未安装 Wine，端到端用例会跳过。
 
@@ -181,12 +184,13 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 8.1 GUI 使用 M0/M1a/M1b 三档单选，默认 M1b；带 Exception/LoadConfig/CLR 的输入在 M1b 下会明确报错，可切到 M1a/M0（均非完整保护）。
 9. C++ Builder 与 Python Builder 均实现 M0/M1a/M1b 并保持测试一致；GUI 尚无反调试/VM/授权配置项。
 10. **与 v1.1 S8 的当前偏差**：M1b 在 EXE 入口由 Stub 调用 `LdrLoadDll` 加载静态依赖，并直接用 PEB 导出表解析函数；尚未按 v1.1 构造外层明文导入目录/壳私有 IAT（`.shd`）。该做法在本机 Wine 的 EXE 样本上已通过（含 winmm 非默认 DLL），但不满足文档对 DLL loader-lock 的约束；支持 DLL 前必须改回外层导入目录方案或调整文档。
-11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。
+11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、反调试/RiskVector/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。M3a 只完成策略公钥轮换与受控失败基础，策略 body 与 RiskVector 尚待实现。
 
 ## 后续里程碑（按 v1.1 §9）
 
 - **M1 剩余/后续**：延迟/Bound 导入完整还原、DLL loader-lock 路径、外层头完整性。
 - **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、x64/x86 CFG 壳内 LoadConfig 副本、S14 运行期复验；**M2b 尚未完成**：延迟/Bound、CLR 等。
+- **M3a 已完成**：策略公钥轮换窗口、受控失败；**M3b 尚未完成**：策略 body/防降级/回滚用例、S3 RiskVector、反调试检测、退化边界。
 - **M1 已完成**：AES-GCM 全量载荷、LZSS 压缩、PEB API 解析、依赖加载、原区段恢复、重定位、IAT 重建（当前依赖加载采用 `LdrLoadDll`，见已知限制 10）。
 - **M2**：S10a/S9/S11/S12 与 S14；TLS EXE 回调、异常表、CFG/LoadConfig、资源/证书/内存头回写。
 - **M3**：RiskVector、策略下限/公钥窗口、受控失败、反调试。

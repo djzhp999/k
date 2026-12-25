@@ -87,18 +87,25 @@ FORMAT_VERSION = _load_stub_define("SHELL_FORMAT_VERSION", 2)
 STUB_VERSION = _load_stub_define("SHELL_STUB_VERSION", 0x0101)
 MIN_POLICY_VERSION = _load_stub_define("SHELL_MIN_POLICY_VERSION", 1)
 RK_SCHEME_ID = _load_stub_define("SHELL_RK_SCHEME_ID", 1)
+POLICY_KEY_SWITCH_START = _load_stub_define("SHELL_POLICY_KEY_SWITCH_START", 2)
+POLICY_KEY_SWITCH_END = _load_stub_define("SHELL_POLICY_KEY_SWITCH_END", 4)
 
 
 def load_keys(keys_dir: Path | None = None):
     keys_dir = keys_dir or (ROOT / "keys")
     release_seed = (keys_dir / "release_priv.bin").read_bytes()
     policy_seed = (keys_dir / "policy_priv.bin").read_bytes()
+    next_path = keys_dir / "policy_next_priv.bin"
+    next_seed = next_path.read_bytes() if next_path.exists() else None
     rk = (keys_dir / "rk.bin").read_bytes()
     if len(release_seed) != 32 or len(policy_seed) != 32 or len(rk) != 32:
         raise ValueError("bad key file sizes")
+    if next_seed is not None and len(next_seed) != 32:
+        raise ValueError("bad next policy key size")
     return dict(
         release=Ed25519PrivateKey.from_private_bytes(release_seed),
         policy=Ed25519PrivateKey.from_private_bytes(policy_seed),
+        policy_next=Ed25519PrivateKey.from_private_bytes(next_seed) if next_seed else None,
         rk=rk,
     )
 
@@ -139,7 +146,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
                    pek_override: bytes | None = None,
                    salt_override: bytes | None = None,
                    tls_meta: bytes | None = None,
-                   loadcfg_meta: bytes | None = None) -> bytes:
+                   loadcfg_meta: bytes | None = None,
+                   policy_signer: str = "policy") -> bytes:
     keys = keys or load_keys()
     stub_entry_offset = int(layout["entry_offset"])
     metadata_offset = int(layout["metadata_offset"])
@@ -207,7 +215,10 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
     rel_flags = 1 if pe.relocs_stripped() else 0
     reloc_meta = struct.pack("<IIIIQ", rel_rva, rel_size, rel_flags, 0, pe.image_base)
 
-    policy_blob = make_policy_blob(keys["policy"], policy_version, STUB_VERSION)
+    signer = keys.get(policy_signer)
+    if signer is None:
+        raise ValueError(f"policy signing key missing: {policy_signer}")
+    policy_blob = make_policy_blob(signer, policy_version, STUB_VERSION)
     header_flags = 0x4  # policy only; no auth/VM/device in M0
 
     items: List[Tuple[int, bytes]] = [
@@ -356,10 +367,25 @@ def verify_metadata_for_test(meta: bytes, keys=None) -> dict:
         raise ValueError("policy version")
     if psize != 16 + body + 64:
         raise ValueError("policy size")
-    try:
-        keys["policy"].public_key().verify(pb[16 + body:16 + body + 64],
-                                           b"shell-policy-v1" + pb[:16 + body])
-    except InvalidSignature:
+    candidates = []
+    if pver < POLICY_KEY_SWITCH_START:
+        candidates = [keys.get("policy")]
+    elif pver < POLICY_KEY_SWITCH_END:
+        candidates = [keys.get("policy"), keys.get("policy_next")]
+    else:
+        candidates = [keys.get("policy_next")]
+    ok = False
+    for k in candidates:
+        if k is None:
+            continue
+        try:
+            k.public_key().verify(pb[16 + body:16 + body + 64],
+                                  b"shell-policy-v1" + pb[:16 + body])
+            ok = True
+            break
+        except InvalidSignature:
+            pass
+    if not ok:
         raise ValueError("policy signature")
     # stub hash
     so = d[TLV_STUB_HASH]

@@ -268,7 +268,8 @@ def _prepare_m1b(pe, keys):
     return pe, payload, pek, salt, ct
 
 
-def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode: str = "m0") -> dict:
+def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode: str = "m0",
+              policy_version: int = 1, policy_signer: str = "policy") -> dict:
     data = in_path.read_bytes()
     pe = parse_pe(data)
     if mode == "m1b":
@@ -332,7 +333,8 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         meta1 = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                   payload_override=payload_override,
                                   pek_override=pek_override, salt_override=salt_override,
-                                  tls_meta=tls_meta, loadcfg_meta=loadcfg_meta)
+                                  tls_meta=tls_meta, loadcfg_meta=loadcfg_meta,
+                                  policy_version=policy_version, policy_signer=policy_signer)
         blob_offset = ((0x10000 + len(meta1) + 15) // 16) * 16
         cfg_table_rva = cfg_lc_rva = 0
         if cfg is not None:
@@ -355,7 +357,8 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         meta = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                  payload_override=payload_override,
                                  pek_override=pek_override, salt_override=salt_override,
-                                 tls_meta=tls_meta, loadcfg_meta=loadcfg_meta)
+                                 tls_meta=tls_meta, loadcfg_meta=loadcfg_meta,
+                                  policy_version=policy_version, policy_signer=policy_signer)
         if len(meta) != len(meta1):
             raise ValueError("E_M1b: metadata size changed between passes")
     elif mode != "m0":
@@ -363,8 +366,9 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     if meta is None:
         meta = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                  payload_override=payload_override,
-                                 pek_override=pek_override,
-                                 salt_override=salt_override, tls_meta=tls_meta)
+                                 pek_override=pek_override, salt_override=salt_override,
+                                 tls_meta=tls_meta,
+                                 policy_version=policy_version, policy_signer=policy_signer)
     check = md.verify_metadata_for_test(meta, keys=keys)
     if check["stub_rva"] != rva or check["stub_hash"] != stub_hash:
         raise ValueError("metadata/stub consistency check failed")
@@ -416,9 +420,12 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report", type=Path, default=None)
     ap.add_argument("--mode", choices=["m0", "m1a", "m1b"], default="m0",
                     help="m0=plaintext baseline; m1a=encrypt OEP section; m1b=full payload blob + IAT/reloc restore")
+    ap.add_argument("--policy-version", type=int, default=1)
+    ap.add_argument("--policy-signer", choices=["policy", "policy_next"], default="policy")
     args = ap.parse_args(argv)
     try:
-        rep = pack_file(Path(args.input), Path(args.output), args.keys_dir, mode=args.mode)
+        rep = pack_file(Path(args.input), Path(args.output), args.keys_dir, mode=args.mode,
+                        policy_version=args.policy_version, policy_signer=args.policy_signer)
     except Exception as e:
         print(f"pack failed: {e}", file=sys.stderr)
         return 2

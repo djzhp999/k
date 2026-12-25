@@ -558,7 +558,17 @@ static int verify_metadata(const uint8_t *meta)
             memcpy(msg, "shell-policy-v1", 15);
             memcpy(msg + 15, pold, 16u + body);
             msglen = 15u + 16u + body;
-            if (!verify_ed25519_detached(msg, msglen, pold + 16u + body, SHELL_POLICY_PUBKEY)) return __LINE__;
+            {
+                int ok = 0;
+                if (h->policy_version < SHELL_POLICY_KEY_SWITCH_START)
+                    ok = verify_ed25519_detached(msg, msglen, pold + 16u + body, SHELL_POLICY_PUBKEY);
+                else if (h->policy_version < SHELL_POLICY_KEY_SWITCH_END)
+                    ok = verify_ed25519_detached(msg, msglen, pold + 16u + body, SHELL_POLICY_PUBKEY) ||
+                         verify_ed25519_detached(msg, msglen, pold + 16u + body, SHELL_POLICY_NEXT_PUBKEY);
+                else
+                    ok = verify_ed25519_detached(msg, msglen, pold + 16u + body, SHELL_POLICY_NEXT_PUBKEY);
+                if (!ok) return __LINE__;
+            }
         }
     }
 
@@ -708,9 +718,11 @@ static int verify_metadata(const uint8_t *meta)
 
 static void fail_with(int code)
 {
-#ifdef SHELL_EXIT_ON_FAIL
-    shell_terminate_process((uint32_t)code);
-#endif
+    uint32_t exit_code = 0xE1000000u | ((uint32_t)code & 0xFFu);
+    if ((exit_code & 0xFFu) == 0u) exit_code |= 1u;
+    if (shell_terminate_process(exit_code) == 0) {
+        for (;;) { }
+    }
     __asm__ volatile("movl %0, %%eax\n\tud2" :: "r"(code) : "rax");
     for (;;) { }
 }

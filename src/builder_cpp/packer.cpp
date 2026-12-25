@@ -367,7 +367,7 @@ static std::vector<uint8_t> build_packed_pe(const PEInfo& pe, const std::vector<
 // Crypto helpers
 // ---------------------------------------------------------------------------
 struct Keys {
-    std::vector<uint8_t> rel_seed, rel_pub, pol_seed, pol_pub, rk;
+    std::vector<uint8_t> rel_seed, rel_pub, pol_seed, pol_pub, pol_next_seed, pol_next_pub, rk;
 };
 
 static Keys load_keys(const std::wstring& data_dir)
@@ -382,6 +382,13 @@ static Keys load_keys(const std::wstring& data_dir)
     k.rel_pub = rd(L"release_pub.bin", 32);
     k.pol_seed = rd(L"policy_priv.bin", 32);
     k.pol_pub = rd(L"policy_pub.bin", 32);
+    if (GetFileAttributesW(join_path(data_dir, L"policy_next_priv.bin").c_str()) != INVALID_FILE_ATTRIBUTES &&
+        GetFileAttributesW(join_path(data_dir, L"policy_next_pub.bin").c_str()) != INVALID_FILE_ATTRIBUTES) {
+        k.pol_next_seed = rd(L"policy_next_priv.bin", 32);
+        k.pol_next_pub = rd(L"policy_next_pub.bin", 32);
+        if (std::memcmp(k.pol_next_pub.data(), SHELL_POLICY_NEXT_PUBKEY, 32) != 0)
+            throw PackError("policy_next_pub.bin does not match stub_keys.h");
+    }
     k.rk = rd(L"rk.bin", 32);
     // The builder is compiled with stub_keys.h; ensure the data files match it.
     if (std::memcmp(k.rel_pub.data(), SHELL_RELEASE_PUBKEY, 32) != 0 ||
@@ -473,12 +480,14 @@ struct TlvIn {
     std::vector<uint8_t> data;
 };
 
-static std::vector<uint8_t> build_policy_blob(const Keys& keys)
+static std::vector<uint8_t> build_policy_blob(const Keys& keys, uint16_t policy_version, bool use_next)
 {
+    if (use_next && keys.pol_next_seed.empty())
+        throw PackError("policy_next_priv.bin is required for --policy-next");
     std::vector<uint8_t> h;
     add32(h, kPolicyMagic);
     add16(h, kPolicyFormat);
-    add16(h, kPolicyVersion);
+    add16(h, policy_version);
     add16(h, (uint16_t)SHELL_STUB_VERSION);
     add16(h, 0);
     add32(h, 0); // body_size
@@ -486,7 +495,8 @@ static std::vector<uint8_t> build_policy_blob(const Keys& keys)
     const char label[] = "shell-policy-v1";
     msg.insert(msg.end(), label, label + sizeof(label) - 1);
     msg.insert(msg.end(), h.begin(), h.end());
-    auto sk = make_sign_key(keys.pol_seed, keys.pol_pub);
+    auto sk = use_next ? make_sign_key(keys.pol_next_seed, keys.pol_next_pub)
+                       : make_sign_key(keys.pol_seed, keys.pol_pub);
     auto sig = ed_sign_detached(msg, sk);
     h.insert(h.end(), sig.begin(), sig.end());
     return h;
@@ -517,7 +527,8 @@ struct M1aContext {
 static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
                                   const std::vector<uint8_t>& stub_hash, uint32_t stub_rva,
                                   const M1aContext *m1a, const std::vector<uint8_t> *tls_meta,
-                                  const std::vector<uint8_t> *loadcfg_meta)
+                                  const std::vector<uint8_t> *loadcfg_meta,
+                                  uint16_t policy_version, bool policy_next)
 {
     std::vector<TlvIn> tlvs;
     auto add = [&](uint16_t t, std::vector<uint8_t> d) {
@@ -596,7 +607,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     kdf.insert(kdf.end(), salt.begin(), salt.end());
     add(T_KDF_PARAMS, kdf);
 
-    add(T_POLICY_BLOB, build_policy_blob(keys));
+    add(T_POLICY_BLOB, build_policy_blob(keys, policy_version, policy_next));
 
     // WRAPPED_PEK: random PEK wrapped with KEK = HKDF(RK, salt, "pek-wrap", version).
     std::vector<uint8_t> pek(32);
@@ -631,7 +642,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     std::vector<uint8_t> meta(meta_size, 0);
     wr32(meta, 0, kMetaMagic);
     wr16(meta, 4, (uint16_t)SHELL_FORMAT_VERSION);
-    wr16(meta, 6, kPolicyVersion);
+    wr16(meta, 6, policy_version);
     wr32(meta, 8, meta_size);
     wr32(meta, 12, n);
     wr32(meta, 16, 32);
@@ -1009,7 +1020,7 @@ static void prepare_m1b(PEInfo& pe, M1aContext& out)
 
 bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
              const std::wstring& dataDir, PackReport& report, std::wstring& error,
-             bool m1a, bool m1b)
+             bool m1a, bool m1b, uint16_t policy_version, bool policy_next)
 {
     try {
         auto input = read_file(inputPath);
@@ -1092,7 +1103,8 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
                 add32(lc_placeholder, 1); add32(lc_placeholder, 0);
             }
             auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
-                               cfg_found ? &lc_placeholder : nullptr);
+                               cfg_found ? &lc_placeholder : nullptr,
+                               policy_version, policy_next);
             uint64_t blob_offset = align_up(0x10000u + meta1.size(), 16u);
             uint64_t blob_rva64 = (uint64_t)rva + blob_offset;
             if (blob_rva64 > 0xFFFFFFFFULL) throw PackError("E_M1b: blob RVA overflow");
@@ -1116,7 +1128,8 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             }
             m1actx.payload.rva = (uint32_t)blob_rva64;
             meta = _pack(pe, keys, sh, rva, &m1actx, &tls_meta,
-                         cfg_found ? &lc_actual : nullptr);
+                         cfg_found ? &lc_actual : nullptr,
+                         policy_version, policy_next);
             if (meta.size() != meta1.size()) throw PackError("E_M1b: metadata size changed");
             shell.reserve((size_t)cfg_lc_offset + cfg.lc_copy.size() + 0x1000);
             shell.insert(shell.end(), stub.begin(), stub.end());
@@ -1133,7 +1146,8 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
                 shell.insert(shell.end(), cfg.lc_copy.begin(), cfg.lc_copy.end());
             }
         } else {
-            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr, nullptr);
+            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr, nullptr,
+                         policy_version, policy_next);
             shell.reserve(stub.size() + meta.size());
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());

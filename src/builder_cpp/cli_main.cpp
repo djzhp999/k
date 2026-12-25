@@ -20,7 +20,8 @@ int wmain(int argc, wchar_t** argv)
     }
     std::vector<std::wstring> pos;
     std::wstring data;
-    bool m1a = false, m1b = false;
+    bool m1a = false, m1b = false, policy_next = false;
+    uint16_t policy_version = 1;
     for (int i = 1; i < argc; i++) {
         std::wstring a(argv[i]);
         if (a == L"--data") {
@@ -30,6 +31,11 @@ int wmain(int argc, wchar_t** argv)
             m1a = true;
         } else if (a == L"--m1b") {
             m1b = true;
+        } else if (a == L"--policy-next") {
+            policy_next = true;
+        } else if (a == L"--policy-version") {
+            if (i + 1 >= argc) { fwprintf(stderr, L"missing value for --policy-version\n"); return 2; }
+            policy_version = (uint16_t)wcstoul(argv[++i], nullptr, 10);
         } else {
             pos.push_back(a);
         }
@@ -45,7 +51,7 @@ int wmain(int argc, wchar_t** argv)
     }
     PackReport rep;
     std::wstring err;
-    if (!pack_m0(pos[0], pos[1], data, rep, err, m1a, m1b)) {
+    if (!pack_m0(pos[0], pos[1], data, rep, err, m1a, m1b, policy_version, policy_next)) {
         fwprintf(stderr, L"pack failed: %ls\n", err.c_str());
         return 2;
     }

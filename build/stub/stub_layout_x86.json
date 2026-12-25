@@ -9,14 +9,14 @@
   "sections": [
     {
       "name": ".text",
-      "vsize": 22762,
+      "vsize": 22930,
       "vaddr": 4096,
       "rsize": 23040,
       "roff": 1024
     },
     {
       "name": ".rdata",
-      "vsize": 3104,
+      "vsize": 3152,
       "vaddr": 28672,
       "rsize": 3584,
       "roff": 24064
@@ -37,7 +37,7 @@
     },
     {
       "name": ".reloc",
-      "vsize": 200,
+      "vsize": 208,
       "vaddr": 40960,
       "rsize": 512,
       "roff": 28672
@@ -47,5 +47,5 @@
   "link_image_base": 268435456,
   "meta_magic": 1296389185,
   "meta_ptr_rva": 36864,
-  "reloc_count": 73
+  "reloc_count": 77
 }

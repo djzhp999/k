@@ -22,7 +22,8 @@ struct PackReport {
 // Returns false and fills error (wide, UTF-16) on failure.
 bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
              const std::wstring& dataDir, PackReport& report, std::wstring& error,
-             bool m1a = false, bool m1b = false);
+             bool m1a = false, bool m1b = false, uint16_t policy_version = 1,
+             bool policy_next = false);
 
 std::wstring exe_dir_w();
 bool data_files_ready(const std::wstring& dataDir);
