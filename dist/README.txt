@@ -9,6 +9,7 @@
 - 目前仅支持 x64 PE32+ 与 x86 PE32 EXE；DLL、TLS raw data、CLR、COFF 符号表会被拒绝。
 - M1b 支持 exception 目录、TLS 进程启动回调（无 raw data）、LoadConfig/CFG、资源目录、证书剥离与非证书 Overlay；延迟/Bound 导入重建尚未支持。
 - M3a–M3e 支持策略公钥轮换窗口、受控失败、策略 checks/response/privacy/whitelist body、PEB/NtGlobalFlag/NtQueryInformationProcess 基础反调试、RiskVector 生成，以及 CFG/LoadConfig 副本哈希校验。
+- M3f 增加 OUTER_HEADER_HASH 外层头哈希校验；失败退出码低字节固定为 0xDE。
 - 签名目标会剥离证书表，输出文件不再带 Authenticode 签名；非证书 Overlay 会保留在壳区段之后。
 - x86 构建强制使用输入镜像的首选 ImageBase，不支持 ASLR/换基址加载。
 - data/ 内是开发私钥，仅供本地构建/测试；不要用于生产分发。

@@ -5,47 +5,47 @@
   "metadata_delta": 61440,
   "tail_jump_rva": 4116,
   "stub_entry_code_off": 4096,
-  "size_of_image": 45056,
+  "size_of_image": 49152,
   "sections": [
     {
       "name": ".text",
-      "vsize": 24410,
+      "vsize": 24602,
       "vaddr": 4096,
-      "rsize": 24576,
+      "rsize": 25088,
       "roff": 1024
     },
     {
       "name": ".rdata",
       "vsize": 3200,
-      "vaddr": 28672,
+      "vaddr": 32768,
       "rsize": 3584,
-      "roff": 25600
+      "roff": 26112
     },
     {
       "name": ".buildid",
       "vsize": 53,
-      "vaddr": 32768,
-      "rsize": 512,
-      "roff": 29184
-    },
-    {
-      "name": ".data",
-      "vsize": 4,
       "vaddr": 36864,
       "rsize": 512,
       "roff": 29696
     },
     {
-      "name": ".reloc",
-      "vsize": 216,
+      "name": ".data",
+      "vsize": 4,
       "vaddr": 40960,
       "rsize": 512,
       "roff": 30208
+    },
+    {
+      "name": ".reloc",
+      "vsize": 216,
+      "vaddr": 45056,
+      "rsize": 512,
+      "roff": 30720
     }
   ],
-  "stub_exe_size": 34304,
+  "stub_exe_size": 34816,
   "link_image_base": 268435456,
   "meta_magic": 1296389185,
-  "meta_ptr_rva": 36864,
+  "meta_ptr_rva": 40960,
   "reloc_count": 80
 }

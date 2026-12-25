@@ -31,6 +31,7 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | x64 异常表注册、TLS 启动回调、证书剥离、Overlay 保留 | ✅ M2a |
 | 资源目录、LoadConfig、x64/x86 CFG 壳内副本 | ✅ M2a（真实 Windows CFG 强制未在本环境验证） |
 | `LOAD_CONFIG_META` 携带 LoadConfig 副本 / Guard CF 表的 SHA-256 | ✅ M3e |
+| `OUTER_HEADER_HASH` 外层 PE 头哈希 | ✅ M3f（Stub 在 S1 校验；不能阻止加载器在 Stub 前处理 TLS/LoadConfig） |
 | `POLICY_BLOB` 公钥轮换窗口（当前/下一版，窗口 2..4） | ✅ M3a |
 | 策略 body：checks/response/privacy/whitelist | ✅ M3c |
 | PEB `BeingDebugged`、`NtGlobalFlag`、`NtQueryInformationProcess` 检查 | ✅ M3d |
@@ -132,10 +133,10 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **60 项**，覆盖：
+当前共 **61 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
-- 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本篡改；
+- 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头篡改；
 - M0/M1a/M1b 端到端（x64/x86）与 GCM/KW 自测；
 - x86 Stub 重定位、非默认 DLL、LZSS 压缩、C++ CLI x86；
 - M2a：异常注册、TLS 回调、证书剥离、Overlay 保留、资源、CFG LoadConfig 副本、S14；
@@ -154,7 +155,8 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - **CFG/LoadConfig**：壳内副本与 Guard CF 表位于 `.shl` 区段尾；`LOAD_CONFIG_META` 记录二者的 SHA-256，
   Stub 在恢复前校验。注意 Windows 可能已在 Stub 之前读取 LoadConfig，因此这不是“加载前防篡改”，
   外层头完整性仍需 Authenticode/`OUTER_HEADER_HASH`。
-- **受控失败**：失败通过 `NtTerminateProcess(0xE1000000 | reason)`；无法解析 API 时回退 `ud2`。
+- **外层头完整性**：`OUTER_HEADER_HASH` 由 Builder 在最终头生成后计算，Stub 在 S1 按 `SizeOfHeaders` 校验；它不能阻止 Loader 在 Stub 前处理 TLS/LoadConfig。
+- **受控失败**：失败通过 `NtTerminateProcess`，低字节固定为 `0xDE`，避免诊断码和正常退出码（如 42）混淆；无法解析 API 时回退 `ud2`。
 - **反调试**：策略 `checks` 位控制 PEB、NtGlobalFlag、NtQueryInformationProcess；结果只形成 RiskVector，
   不参与载荷解密或任何密钥派生。RiskVector 目前仅在壳内用于检查点判定，尚未接入授权 API。
 - **策略验签**：在 S1 验证；公钥由编译期窗口选择；策略 body 结构校验失败即受控失败。
@@ -169,8 +171,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 3. 延迟导入/Bound 导入未做专门重建；Bound IAT 会被普通解析覆盖。
 4. x86/x64 CFG 的真实 Windows 强制执行行为未在本环境验证；Wine 下样本通过。
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。
-6. 外层 PE 头（入口点、区段表、数据目录、DllCharacteristics）不在签名/STUB_HASH 范围；
-   `OUTER_HEADER_HASH`/Authenticode 尚未实现；输出会剥离证书表。
+6. 外层 PE 头已有 `OUTER_HEADER_HASH` 并在 S1 校验；但 Windows Loader 可能已在 Stub 之前处理 TLS/LoadConfig，且把入口改到 Stub 之外不会经过该校验。Authenticode 尚未实现；输出会剥离证书表。
 7. Overlay 保留但**没有运行时完整性校验**，也没有 `OVERLAY_META`。
 8. `STUB_HASH`/`RT_MAC` 是 Stub 自校验；补丁版 Stub 可绕过。RK 分片嵌在 Stub 中，M4 VM/Anti-Dump 未实现。
 9. 未实现 `STAGE_MARKER`、`AUTH_BLOB`、`VM_ENTRY_TABLE`、`LAYOUT_DESC`。
@@ -181,7 +182,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 
 ## 后续里程碑（v1.1 §9）
 
-- **M1 剩余**：延迟/Bound 导入重建、DLL loader-lock 路径、外层头完整性。
+- **M1 剩余**：延迟/Bound 导入重建、DLL loader-lock 路径、Authenticode/GC 外层头策略。
 - **M2a 已完成**；剩余：CLR 支持及相关加载/异常语义。
 - **M3a–M3e 已完成**；剩余：授权 API 接入 RiskVector、完整反调试项、更多策略 body 字段。
 - **M4**：VM Engine、异常透明函数、Thunk、Native Escape、静态异常表注册。

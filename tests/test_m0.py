@@ -103,6 +103,29 @@ def rehash_metadata(meta: bytearray) -> None:
     meta[rt_off:rt_off + rt_len] = hm.digest()
 
 
+
+
+def refresh_outer_header_hash(b: bytearray) -> None:
+    """Re-sign after a legitimate test mutation of the PE header."""
+    import hashlib
+    pe = parse_pe(bytes(b))
+    sh = [x for x in pe.sections if x.name == ".shl"][-1]
+    mo = sh.raw_offset + 0x10000
+    size = struct.unpack_from("<I", b, mo + 8)[0]
+    m = bytearray(b[mo:mo + size])
+    count = struct.unpack_from("<I", m, 12)[0]
+    toff = None
+    for i in range(count):
+        t, _, off, sz, _ = struct.unpack_from("<HHIII", m, 32 + i * 16)
+        if t == md.TLV_OUTER_HEADER_HASH:
+            toff = off
+            break
+    if toff is None:
+        raise AssertionError("OUTER_HEADER_HASH missing")
+    m[toff:toff + 32] = hashlib.sha256(bytes(b[:pe.size_of_headers])).digest()
+    m = md.resign_metadata(bytes(m), md.load_keys())
+    b[mo:mo + len(m)] = m
+
 def tlv_map(meta: bytes) -> dict[int, tuple[int, int]]:
     count = struct.unpack_from("<I", meta, 12)[0]
     out = {}
@@ -167,7 +190,7 @@ class M0Tests(unittest.TestCase):
             md.TLV_IMAGE_SIZE, md.TLV_DATADIR_TABLE, md.TLV_IMPORT_META,
             md.TLV_EXCEPTION_META, md.TLV_RELOC_META, md.TLV_KDF_PARAMS,
             md.TLV_POLICY_BLOB, md.TLV_STUB_HASH, md.TLV_RT_MAC,
-            md.TLV_SIGNATURE, md.TLV_WRAPPED_PEK,
+            md.TLV_SIGNATURE, md.TLV_WRAPPED_PEK, md.TLV_OUTER_HEADER_HASH,
         })
         # crc32 of SIGNATURE / RT_MAC must be zero
         count = struct.unpack_from("<I", self.meta, 12)[0]
@@ -434,6 +457,7 @@ class M0Tests(unittest.TestCase):
         b = bytearray(out.read_bytes())
         pe = parse_pe(bytes(b))
         struct.pack_into("<Q", b, pe.opt + 24, 0x150000000)
+        refresh_outer_header_hash(b)
         p = self.tmpdir / "sample_reloc_m1b_rebased.exe"
         p.write_bytes(b)
         r = self._wine_run(p)

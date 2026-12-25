@@ -47,6 +47,7 @@ static constexpr uint16_t T_STUB_HASH = 0x0015;
 static constexpr uint16_t T_RT_MAC = 0x0016;
 static constexpr uint16_t T_SIGNATURE = 0x0017;
 static constexpr uint16_t T_WRAPPED_PEK = 0x0018;
+static constexpr uint16_t T_OUTER_HEADER_HASH = 0x001B;
 
 static uint16_t rd16(const std::vector<uint8_t>& b, size_t off)
 {
@@ -509,6 +510,56 @@ static std::vector<uint8_t> build_policy_blob(const Keys& keys, uint16_t policy_
     return h;
 }
 
+static void resign_metadata(std::vector<uint8_t>& meta, const Keys& keys)
+{
+    uint32_t count = rd32(meta, 12);
+    struct Entry { uint16_t t; uint32_t off, sz; };
+    std::vector<Entry> es;
+    for (uint32_t i = 0; i < count; i++) {
+        size_t o = 32 + (size_t)i * 16;
+        Entry e{rd16(meta, o), rd32(meta, o + 4), rd32(meta, o + 8)};
+        es.push_back(e);
+        uint32_t crc = (e.t == T_SIGNATURE || e.t == T_RT_MAC) ? 0
+                      : shell_crc32(meta.data() + e.off, e.sz);
+        wr32(meta, o + 12, crc);
+    }
+    auto find = [&](uint16_t t) -> Entry {
+        for (const auto& e : es) if (e.t == t) return e;
+        throw PackError("metadata resign: missing TLV");
+    };
+    Entry sig = find(T_SIGNATURE), rt = find(T_RT_MAC), kdf = find(T_KDF_PARAMS);
+    uint32_t size = (uint32_t)meta.size(), end = size - 32;
+    std::array<std::pair<uint32_t,uint32_t>,2> ranges{{
+        {sig.off, sig.off + sig.sz}, {rt.off, rt.off + rt.sz}
+    }};
+    std::sort(ranges.begin(), ranges.end());
+    shell_sha256_ctx hc; shell_sha256_init(&hc);
+    uint32_t pos = 0;
+    for (auto& r : ranges) {
+        if (r.first > end) throw PackError("metadata resign: bad range");
+        if (pos < r.first) shell_sha256_update(&hc, meta.data() + pos, r.first - pos);
+        pos = std::max(pos, r.second);
+    }
+    if (pos < end) shell_sha256_update(&hc, meta.data() + pos, end - pos);
+    uint8_t ch[32]; shell_sha256_final(&hc, ch);
+    std::copy(ch, ch + 32, meta.begin() + end);
+    std::vector<uint8_t> msg;
+    const char label[] = "shell-metadata-v2";
+    msg.insert(msg.end(), label, label + sizeof(label) - 1);
+    msg.insert(msg.end(), ch, ch + 32);
+    auto sigv = ed_sign_detached(msg, make_sign_key(keys.rel_seed, keys.rel_pub));
+    std::copy(sigv.begin(), sigv.end(), meta.begin() + sig.off);
+    std::vector<uint8_t> salt(meta.begin() + kdf.off + 8, meta.begin() + kdf.off + 40);
+    auto rik = hkdf(keys.rk, salt, "rt-integrity", kKeyVersion);
+    std::vector<uint8_t> skip;
+    skip.reserve(size - rt.sz);
+    skip.insert(skip.end(), meta.begin(), meta.begin() + rt.off);
+    skip.insert(skip.end(), meta.begin() + rt.off + rt.sz, meta.end());
+    uint8_t mac[32];
+    shell_hmac_sha256(rik.data(), 32, skip.data(), (uint32_t)skip.size(), mac);
+    std::copy(mac, mac + 32, meta.begin() + rt.off);
+}
+
 struct TlvOut {
     uint16_t type;
     uint16_t flags;
@@ -622,6 +673,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     auto kek = hkdf(keys.rk, salt, "pek-wrap", kKeyVersion);
     auto wrapped = aes_key_wrap_256(kek, pek);
     add(T_WRAPPED_PEK, wrapped);
+    add(T_OUTER_HEADER_HASH, std::vector<uint8_t>(32, 0));
     if (tls_meta && !tls_meta->empty()) add(T_TLS_META, *tls_meta);
     if (loadcfg_meta && !loadcfg_meta->empty()) add(T_LOAD_CONFIG_META, *loadcfg_meta);
 
@@ -1181,6 +1233,32 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         PEInfo outp = parse_pe(packed);
         if (outp.sections.back().name != ".shl") throw PackError("new section missing");
         if (outp.entry != rva + SHELL_STUB_ENTRY_OFFSET) throw PackError("entry patch failed");
+        {
+            uint8_t header_hash[32];
+            shell_sha256(packed.data(), outp.size_headers, header_hash);
+            std::vector<uint8_t> final_meta = meta;
+            uint32_t cnt = rd32(final_meta, 12);
+            bool found = false;
+            for (uint32_t i = 0; i < cnt; i++) {
+                size_t o = 32 + (size_t)i * 16;
+                if (rd16(final_meta, o) == T_OUTER_HEADER_HASH) {
+                    uint32_t off = rd32(final_meta, o + 4);
+                    uint32_t sz = rd32(final_meta, o + 8);
+                    if (sz != 32) throw PackError("OUTER_HEADER_HASH size");
+                    std::memcpy(final_meta.data() + off, header_hash, 32);
+                    found = true; break;
+                }
+            }
+            if (!found) throw PackError("OUTER_HEADER_HASH missing");
+            resign_metadata(final_meta, keys);
+            size_t meta_off = (size_t)outp.sections.back().roff + SHELL_STUB_IMAGE_SIZE;
+            if (meta_off + final_meta.size() > packed.size()) throw PackError("metadata patch out of range");
+            std::copy(final_meta.begin(), final_meta.end(), packed.begin() + meta_off);
+            meta.swap(final_meta);
+            uint8_t check[32];
+            shell_sha256(packed.data(), outp.size_headers, check);
+            if (std::memcmp(check, header_hash, 32) != 0) throw PackError("outer header changed during re-sign");
+        }
         write_file(outputPath, packed);
 
         report = {};

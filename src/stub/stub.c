@@ -117,6 +117,7 @@ typedef struct __attribute__((packed)) {
 #define TLV_EXCEPTION_META  0x0009u
 #define TLV_RELOC_META      0x000Au
 #define TLV_VM_ENTRY_TABLE  0x000Bu
+#define TLV_OUTER_HEADER_HASH 0x001Bu
 #define TLV_LAYOUT_DESC     0x000Cu
 #define TLV_KDF_PARAMS      0x000Du
 #define TLV_POLICY_BLOB     0x000Eu
@@ -145,7 +146,7 @@ static void fail(void)
 
 static int is_known_tlv(uint16_t t)
 {
-    return (t >= 0x0001u && t <= 0x001Au);
+    return (t >= 0x0001u && t <= 0x001Bu);
 }
 
 static int find_tlv(const TlvRef *refs, uint32_t count, uint16_t type)
@@ -443,6 +444,27 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp,
     return 1;
 }
 
+static int stub_outer_header_hash_ok(const uint8_t *expected)
+{
+    uint64_t base = stub_image_base();
+    if (!base) return 0;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)base;
+    uint32_t e_lfanew = 0;
+    memcpy(&e_lfanew, p + 0x3C, 4);
+    if (e_lfanew < 0x40 || e_lfanew > 0x1000) return 0;
+    uint32_t pe_sig = 0;
+    memcpy(&pe_sig, p + e_lfanew, 4);
+    if (pe_sig != 0x00004550u) return 0;
+    uint16_t opt_size = 0;
+    memcpy(&opt_size, p + e_lfanew + 20, 2);
+    uint32_t size_headers = 0;
+    memcpy(&size_headers, p + e_lfanew + 24 + 60, 4);
+    if (size_headers < 0x40 || size_headers > 0x1000000u) return 0;
+    uint8_t digest[32];
+    shell_sha256(p, size_headers, digest);
+    return shell_ct_memcmp(digest, expected, 32) == 0;
+}
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -508,6 +530,7 @@ static int verify_metadata(const uint8_t *meta)
         if (e->type == TLV_SECTION_TABLE && e->size < 4u) return __LINE__;
         if (e->type == TLV_TLS_META && e->size < 16u) return __LINE__;
         if (e->type == TLV_LOAD_CONFIG_META && e->size != 96u) return __LINE__;
+        if (e->type == TLV_OUTER_HEADER_HASH && e->size != 32u) return __LINE__;
         refs[i].type = e->type;
         refs[i].flags = e->entry_flags;
         refs[i].offset = e->offset;
@@ -601,6 +624,13 @@ static int verify_metadata(const uint8_t *meta)
         memcpy(msg + 17, content_hash, 32);
         idx = find_tlv(refs, count, TLV_SIGNATURE);
         if (!verify_ed25519_detached(msg, sizeof(msg), meta + refs[idx].offset, SHELL_RELEASE_PUBKEY)) return __LINE__;
+    }
+
+    /* Outer PE header hash. */
+    {
+        idx = find_tlv(refs, count, TLV_OUTER_HEADER_HASH);
+        if (idx < 0 || refs[idx].size != 32u) return __LINE__;
+        if (!stub_outer_header_hash_ok(meta + refs[idx].offset)) return __LINE__;
     }
 
     /* Policy blob: signature + version + min_stub_version. */
@@ -876,8 +906,9 @@ static int verify_metadata(const uint8_t *meta)
 
 static void fail_with(int code)
 {
-    uint32_t exit_code = 0xE1000000u | ((uint32_t)code & 0xFFu);
-    if ((exit_code & 0xFFu) == 0u) exit_code |= 1u;
+    /* Low byte is a fixed sentinel so a diagnostic line number can never be
+     * confused with a normal target exit code (for example 42). */
+    uint32_t exit_code = 0xE1DE0000u | (((uint32_t)code & 0xFFFFu) << 8) | 0xDEu;
     if (shell_terminate_process(exit_code) == 0) {
         for (;;) { }
     }

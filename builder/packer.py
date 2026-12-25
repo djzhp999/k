@@ -403,6 +403,30 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         raise ValueError("entry patch failed")
     if new.name != ".shl" or not (new.characteristics & 0x60000000):
         raise ValueError("new section mismatch")
+    # OUTER_HEADER_HASH: hash the final PE headers (metadata placeholder was
+    # already present while this header was built), patch the TLV and re-sign.
+    header_hash = hashlib.sha256(packed[:out_pe.size_of_headers]).digest()
+    meta_off = new.raw_offset + int(layout["metadata_offset"])
+    meta_bytes = bytearray(meta)
+    t_off = None
+    n_tlv = struct.unpack_from("<I", meta_bytes, 12)[0]
+    for i in range(n_tlv):
+        t, _, off, sz, _crc = struct.unpack_from("<HHIII", meta_bytes, 32 + i * 16)
+        if t == md.TLV_OUTER_HEADER_HASH:
+            if sz != 32:
+                raise ValueError("OUTER_HEADER_HASH size")
+            t_off = off
+            break
+    if t_off is None:
+        raise ValueError("OUTER_HEADER_HASH missing")
+    meta_bytes[t_off:t_off + 32] = header_hash
+    meta = md.resign_metadata(bytes(meta_bytes), keys)
+    packed = bytearray(packed)
+    packed[meta_off:meta_off + len(meta)] = meta
+    packed = bytes(packed)
+    check = md.verify_metadata_for_test(meta, keys=keys)
+    if hashlib.sha256(packed[:out_pe.size_of_headers]).digest() != header_hash:
+        raise ValueError("outer header changed during re-sign")
     out_path.write_bytes(packed)
     report = dict(
         input=str(in_path), output=str(out_path), original_entry=pe.entry_rva,

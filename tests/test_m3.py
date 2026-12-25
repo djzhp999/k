@@ -104,6 +104,19 @@ class M3Tests(unittest.TestCase):
         with self.assertRaises(Exception):
             self._pack("v1next.exe", 1, "policy_next")
 
+    def test_outer_header_tamper_rejected(self):
+        import struct
+        out = self._pack("hdr.exe", 1, "policy")
+        b = bytearray(out.read_bytes())
+        pe = __import__("builder.pe", fromlist=["parse_pe"]).parse_pe(bytes(b))
+        # Checksum is not used by Windows Loader; it is covered only by the
+        # metadata OUTER_HEADER_HASH, so modifying it reaches S1 and must fail.
+        struct.pack_into("<I", b, pe.opt + 64,
+                         struct.unpack_from("<I", b, pe.opt + 64)[0] ^ 0x12345678)
+        p = self.tmpdir / "hdr_tamper.exe"
+        p.write_bytes(b)
+        self.assertNotEqual(self._run64(p).returncode, 42)
+
     def test_cpp_policy_window_and_stub_rejection(self):
         if not self.wine:
             self.skipTest("Wine64 not available")

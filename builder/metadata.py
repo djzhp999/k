@@ -50,6 +50,7 @@ TLV_RT_MAC = 0x0016
 TLV_SIGNATURE = 0x0017
 TLV_WRAPPED_PEK = 0x0018
 TLV_STAGE_MARKER = 0x001A
+TLV_OUTER_HEADER_HASH = 0x001B
 
 NO_CRC_TYPES = {TLV_SIGNATURE, TLV_RT_MAC}
 
@@ -163,7 +164,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
                    salt_override: bytes | None = None,
                    tls_meta: bytes | None = None,
                    loadcfg_meta: bytes | None = None,
-                   policy_signer: str = "policy") -> bytes:
+                   policy_signer: str = "policy",
+                   header_hash: bytes | None = None) -> bytes:
     keys = keys or load_keys()
     stub_entry_offset = int(layout["entry_offset"])
     metadata_offset = int(layout["metadata_offset"])
@@ -258,6 +260,11 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
         items.append((TLV_TLS_META, bytes(tls_meta)))
     if loadcfg_meta is not None:
         items.append((TLV_LOAD_CONFIG_META, bytes(loadcfg_meta)))
+    if header_hash is None:
+        header_hash = b"\x00" * 32
+    if len(header_hash) != 32:
+        raise ValueError("header hash must be 32 bytes")
+    items.append((TLV_OUTER_HEADER_HASH, bytes(header_hash)))
     data, metadata_size, offsets = _pack_tlvs(items)
     count = len(items)
     header = struct.pack(
@@ -297,6 +304,56 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
     # RT_MAC over storage image skipping RT_MAC data only.
     info_rt = kdf_info("rt-integrity", site_key_version)
     rik = hkdf_sha256(keys["rk"], salt, info_rt, 32)
+    mac = hmac.new(rik, b"", hashlib.sha256)
+    mac.update(meta[:rt_off])
+    mac.update(meta[rt_off + rt_len:])
+    meta[rt_off:rt_off + rt_len] = mac.digest()
+    return bytes(meta)
+
+
+def resign_metadata(meta_bytes: bytes, keys) -> bytes:
+    """Recompute CONTENT_HASH, SIGNATURE and RT_MAC after patching a field."""
+    meta = bytearray(meta_bytes)
+    magic, fmt, policy_ver, size, count, table_off, flags, stub_ver, res0, res1 = \
+        struct.unpack_from("<IHHIIIIHHI", meta, 0)
+    if magic != MAGIC or len(meta) != size or table_off != 32:
+        raise ValueError("bad metadata for resign")
+    found = {}
+    for i in range(count):
+        t, ef, off, sz, crc = struct.unpack_from("<HHIII", meta, 32 + i * 16)
+        found[t] = (off, sz)
+    for t in (TLV_SIGNATURE, TLV_RT_MAC, TLV_KDF_PARAMS):
+        if t not in found:
+            raise ValueError("missing TLV for resign")
+    import zlib
+    for i in range(count):
+        t, ef, off, sz, crc = struct.unpack_from("<HHIII", meta, 32 + i * 16)
+        if t in NO_CRC_TYPES:
+            struct.pack_into("<I", meta, 32 + i * 16 + 12, 0)
+        else:
+            struct.pack_into("<I", meta, 32 + i * 16 + 12, zlib.crc32(meta[off:off + sz]) & 0xFFFFFFFF)
+    sig_off, sig_len = found[TLV_SIGNATURE]
+    rt_off, rt_len = found[TLV_RT_MAC]
+    end = size - 32
+    ranges = sorted([(sig_off, sig_off + sig_len), (rt_off, rt_off + rt_len)])
+    h = hashlib.sha256()
+    pos = 0
+    for a, b in ranges:
+        if a > end:
+            continue
+        if pos < a:
+            h.update(meta[pos:min(a, end)])
+        pos = max(pos, b)
+    if pos < end:
+        h.update(meta[pos:end])
+    content_hash = h.digest()
+    meta[end:size] = content_hash
+    sig = keys["release"].sign(b"shell-metadata-v2" + content_hash)
+    meta[sig_off:sig_off + sig_len] = sig
+    kdf_off, _ = found[TLV_KDF_PARAMS]
+    key_version = struct.unpack_from("<H", meta, kdf_off + 4)[0]
+    salt = bytes(meta[kdf_off + 8:kdf_off + 40])
+    rik = hkdf_sha256(keys["rk"], salt, kdf_info("rt-integrity", key_version), 32)
     mac = hmac.new(rik, b"", hashlib.sha256)
     mac.update(meta[:rt_off])
     mac.update(meta[rt_off + rt_len:])
