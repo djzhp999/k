@@ -27,7 +27,7 @@ struct PackError : std::runtime_error { using std::runtime_error::runtime_error;
 static constexpr uint32_t kMetaMagic = 0x4C454853u; // 'SHEL'
 static constexpr uint32_t kPolicyMagic = 0x494C4F50u; // 'POLI'
 static constexpr uint16_t kPolicyFormat = 1;
-static constexpr uint16_t kPolicyVersion = 1;
+static constexpr uint16_t kPolicyVersion = 2;
 static constexpr uint16_t kKeyVersion = 1;
 
 static constexpr uint16_t T_STUB_ENTRY = 0x0001;

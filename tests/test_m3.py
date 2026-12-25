@@ -58,7 +58,7 @@ class M3Tests(unittest.TestCase):
 
     def test_policy_body_checks_tlv(self):
         import struct
-        out = self._pack("body.exe", 1, "policy")
+        out = self._pack("body.exe", 2, "policy")
         data = out.read_bytes()
         pe = __import__("builder.pe", fromlist=["parse_pe"]).parse_pe(data)
         sh = pe.sections[-1]
@@ -81,9 +81,9 @@ class M3Tests(unittest.TestCase):
         ty3, ln3, priv = struct.unpack_from("<HHH", data, poff + 32)
         self.assertEqual((ty3, ln3, priv), (3, 2, 0))
 
-    def test_policy_current_key_before_window(self):
-        out = self._pack("v1cur.exe", 1, "policy")
-        self.assertEqual(self._run64(out).returncode, 42)
+    def test_policy_version_one_rejected_by_floor(self):
+        with self.assertRaises(Exception):
+            self._pack("v1cur.exe", 1, "policy")
 
     def test_policy_middle_window_accepts_current_and_next(self):
         for name, signer in (("v2cur.exe", "policy"), ("v2next.exe", "policy_next")):
@@ -106,7 +106,7 @@ class M3Tests(unittest.TestCase):
 
     def test_outer_header_tamper_rejected(self):
         import struct
-        out = self._pack("hdr.exe", 1, "policy")
+        out = self._pack("hdr.exe", 2, "policy")
         b = bytearray(out.read_bytes())
         pe = __import__("builder.pe", fromlist=["parse_pe"]).parse_pe(bytes(b))
         # Checksum is not used by Windows Loader; it is covered only by the
@@ -136,7 +136,7 @@ class M3Tests(unittest.TestCase):
     def test_stub_controlled_failure_exit_nonzero(self):
         # Mutate an unauthenticated OEP field: Stub must fail via NtTerminateProcess
         # (or fall back to ud2), never 42 and never a zero exit.
-        out = self._pack("tamper.exe", 1, "policy")
+        out = self._pack("tamper.exe", 2, "policy")
         b = bytearray(out.read_bytes())
         pe = __import__("builder.pe", fromlist=["parse_pe"]).parse_pe(bytes(b))
         sh = pe.sections[-1]

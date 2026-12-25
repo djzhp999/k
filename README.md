@@ -32,7 +32,7 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | 资源目录、LoadConfig、x64/x86 CFG 壳内副本 | ✅ M2a（真实 Windows CFG 强制未在本环境验证） |
 | `LOAD_CONFIG_META` 携带 LoadConfig 副本 / Guard CF 表的 SHA-256 | ✅ M3e |
 | `OUTER_HEADER_HASH` 外层 PE 头哈希 | ✅ M3f（Stub 在 S1 校验；不能阻止加载器在 Stub 前处理 TLS/LoadConfig） |
-| `POLICY_BLOB` 公钥轮换窗口（当前/下一版，窗口 2..4） | ✅ M3a |
+| `POLICY_BLOB` 公钥轮换窗口（当前/下一版，窗口 2..4）；策略下限提升到 2 | ✅ M3a+（v1 已拒绝） |
 | 策略 body：checks/response/privacy/whitelist | ✅ M3c |
 | PEB `BeingDebugged`、`NtGlobalFlag`、`NtQueryInformationProcess` 检查 | ✅ M3d |
 | RiskVector 生成、RVK HMAC、severity 2/3 边界 | ✅ M3e（授权 API 消费尚未接入） |
@@ -172,6 +172,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 4. x86/x64 CFG 的真实 Windows 强制执行行为未在本环境验证；Wine 下样本通过。
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。
 6. 外层 PE 头已有 `OUTER_HEADER_HASH` 并在 S1 校验；但 Windows Loader 可能已在 Stub 之前处理 TLS/LoadConfig，且把入口改到 Stub 之外不会经过该校验。Authenticode 尚未实现；输出会剥离证书表。
+6.1 `SHELL_MIN_POLICY_VERSION=2`，策略版本 1 的包会被 Builder/Stub 拒绝；后续提高策略版本时必须同步提高这个编译期下限。
 7. Overlay 保留但**没有运行时完整性校验**，也没有 `OVERLAY_META`。
 8. `STUB_HASH`/`RT_MAC` 是 Stub 自校验；补丁版 Stub 可绕过。RK 分片嵌在 Stub 中，M4 VM/Anti-Dump 未实现。
 9. 未实现 `STAGE_MARKER`、`AUTH_BLOB`、`VM_ENTRY_TABLE`、`LAYOUT_DESC`。

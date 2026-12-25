@@ -374,8 +374,8 @@ class M0Tests(unittest.TestCase):
         m = bytearray(self.meta)
         tlvs = tlv_map(bytes(m))
         poff, _ = tlvs[md.TLV_POLICY_BLOB]
-        # Header says 2, policy blob still says 1; policy signature valid for 1.
-        struct.pack_into("<H", m, 6, 2)
+        # Header says 3, policy blob still says 2; policy signature valid for 2.
+        struct.pack_into("<H", m, 6, 3)
         rehash_metadata(m)
         self.assertNotEqual(self._run_with_metadata(m), 42)
 

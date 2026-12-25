@@ -269,7 +269,7 @@ def _prepare_m1b(pe, keys):
 
 
 def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode: str = "m0",
-              policy_version: int = 1, policy_signer: str = "policy") -> dict:
+              policy_version: int = 2, policy_signer: str = "policy") -> dict:
     data = in_path.read_bytes()
     pe = parse_pe(data)
     if mode == "m1b":
@@ -446,7 +446,7 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--report", type=Path, default=None)
     ap.add_argument("--mode", choices=["m0", "m1a", "m1b"], default="m0",
                     help="m0=plaintext baseline; m1a=encrypt OEP section; m1b=full payload blob + IAT/reloc restore")
-    ap.add_argument("--policy-version", type=int, default=1)
+    ap.add_argument("--policy-version", type=int, default=2)
     ap.add_argument("--policy-signer", choices=["policy", "policy_next"], default="policy")
     args = ap.parse_args(argv)
     try:

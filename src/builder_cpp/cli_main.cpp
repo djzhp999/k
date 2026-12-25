@@ -21,7 +21,7 @@ int wmain(int argc, wchar_t** argv)
     std::vector<std::wstring> pos;
     std::wstring data;
     bool m1a = false, m1b = false, policy_next = false;
-    uint16_t policy_version = 1;
+    uint16_t policy_version = 2;
     for (int i = 1; i < argc; i++) {
         std::wstring a(argv[i]);
         if (a == L"--data") {
