@@ -972,6 +972,39 @@ static bool parse_loadcfg(const PEInfo& pe, CfgCopy& out)
     return true;
 }
 
+static std::pair<uint32_t, uint32_t> build_x86_outer_reloc_table(
+        std::vector<uint8_t>& stub, const std::vector<uint32_t>& relocs,
+        uint32_t magic_off, uint32_t rva)
+{
+    std::vector<uint32_t> pos = relocs;
+    pos.push_back(magic_off);
+    std::sort(pos.begin(), pos.end());
+    pos.erase(std::unique(pos.begin(), pos.end()), pos.end());
+    std::vector<std::pair<uint32_t, std::vector<uint16_t>>> blocks;
+    for (uint32_t p : pos) {
+        if ((uint64_t)p + 4 > stub.size()) throw PackError("x86 stub relocation outside image");
+        uint32_t va = rva + p;
+        uint32_t page = va & ~0xFFFu;
+        uint16_t off = (uint16_t)(va & 0xFFFu);
+        auto it = std::find_if(blocks.begin(), blocks.end(), [&](const auto& b) { return b.first == page; });
+        if (it == blocks.end()) blocks.push_back({page, {off}});
+        else it->second.push_back(off);
+    }
+    std::vector<uint8_t> table;
+    for (auto& b : blocks) {
+        std::sort(b.second.begin(), b.second.end());
+        b.second.erase(std::unique(b.second.begin(), b.second.end()), b.second.end());
+        uint32_t size = (uint32_t)((8u + 2u * b.second.size() + 3u) & ~3u);
+        add32(table, b.first); add32(table, size);
+        for (uint16_t off : b.second) { uint16_t e = (uint16_t)(0x3000u | off); table.push_back((uint8_t)(e & 0xFF)); table.push_back((uint8_t)(e >> 8)); }
+        while (table.size() % 4u) table.push_back(0);
+    }
+    const uint32_t table_off = 0xF000u;
+    if (table_off + table.size() > stub.size()) throw PackError("x86 outer reloc table does not fit");
+    std::copy(table.begin(), table.end(), stub.begin() + table_off);
+    return {rva + table_off, (uint32_t)table.size()};
+}
+
 static std::vector<uint8_t> parse_tls(const PEInfo& pe)
 {
     uint32_t rva = pe.dirs[9].first, size = pe.dirs[9].second;
@@ -1093,12 +1126,16 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             if (s.name == ".shl") throw PackError("input already contains .shl");
         CfgCopy cfg;
         bool cfg_found = m1b && parse_loadcfg(pe, cfg);
+        bool x86_aslr = m1b && !pe.x64 && !cfg_found;
         if (!pe.x64 || cfg_found) {
-            // The x86 Stub and CFG shell LoadConfig copy use absolute VAs.
-            // Force loading at the input's preferred ImageBase.
-            wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) & ~0x40u));
-            wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8, 0);
-            wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8 + 4, 0);
+            if (x86_aslr) {
+                wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) | 0x40u));
+            } else {
+                // CFG LoadConfig copies use absolute VAs; force the preferred base.
+                wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) & ~0x40u));
+                wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8, 0);
+                wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8 + 4, 0);
+            }
         }
         std::vector<uint8_t> tls_meta;
         if (m1b) tls_meta = parse_tls(pe);
@@ -1137,6 +1174,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             for (uint32_t i = 0; i < cnt; i++) stub_relocs.push_back(rd32(rb, 4u + i * 4u));
         }
         uint32_t rva = new_section_rva(pe);
+        uint32_t x86_reloc_rva = 0, x86_reloc_size = 0;
         if (!pe.x64) {
             uint32_t delta = (uint32_t)(pe.image_base + rva - 0x10000000u);
             for (uint32_t rel : stub_relocs) {
@@ -1154,6 +1192,10 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             if (mp == std::string::npos) throw PackError("x86 metadata magic not found");
             uint32_t meta_va = (uint32_t)(pe.image_base + rva + 0x10000u);
             wr32(stub, mp, meta_va);
+            if (x86_aslr) {
+                auto rr = build_x86_outer_reloc_table(stub, stub_relocs, (uint32_t)mp, rva);
+                x86_reloc_rva = rr.first; x86_reloc_size = rr.second;
+            }
         }
         const uint8_t marker[5] = {0xE9, 0x53, 0x48, 0x4D, 0x4A};
         size_t marker_pos = std::string::npos;
@@ -1243,6 +1285,10 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         PEInfo pack_pe = pe;
         if (m1b && overlay_end && pe.data.size() > overlay_end)
             pack_pe.data.resize((size_t)overlay_end);
+        if (x86_aslr) {
+            wr32(pack_pe.data, pe.opt + pe.data_dir_offset + 5 * 8, x86_reloc_rva);
+            wr32(pack_pe.data, pe.opt + pe.data_dir_offset + 5 * 8 + 4, x86_reloc_size);
+        }
         auto packed = build_packed_pe(pack_pe, shell, (uint32_t)SHELL_STUB_ENTRY_OFFSET);
         if (!overlay.empty()) packed.insert(packed.end(), overlay.begin(), overlay.end());
         PEInfo outp = parse_pe(packed);

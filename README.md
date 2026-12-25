@@ -1,6 +1,6 @@
-# 商业加密壳 M0–M3e 原型（Windows x64 / x86）
+# 商业加密壳 M0–M3g 原型（Windows x64 / x86）
 
-本仓库是《商业加密壳开发文档 v1.1》的工程实现原型。当前已实现 **M0、M1a/M1b、M2a、M3a–M3e**：
+本仓库是《商业加密壳开发文档 v1.1》的工程实现原型。当前已实现 **M0、M1a/M1b、M2a、M3a–M3g**：
 
 - Windows x64/x86 PE 就地保护壳
 - format 2 元数据校验链（CRC / CONTENT_HASH / Ed25519 / RT_MAC / STUB_HASH）
@@ -21,7 +21,7 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | 能力 | 状态 |
 | :--- | :--- |
 | PE32+ x64 / PE32 x86 解析、`.shl` 区段追加、入口改指 | ✅ |
-| Stub 无导入、无 CRT；x64 纯 PIC；x86 Builder 重定位 + 强制首选基址 | ✅ |
+| Stub 无导入、无 CRT；x64 纯 PIC；x86 Builder 重定位；M1b 非 CFG 支持 ASLR | ✅ |
 | 元数据 format 2：固定头、TLV、对齐、重叠/越界/未知必需检查 | ✅ |
 | CRC（`SIGNATURE`/`RT_MAC` 的 crc32=0 例外） | ✅ |
 | `CONTENT_HASH`、`SIGNATURE`、`RT_MAC`、`STUB_HASH` | ✅ |
@@ -39,6 +39,7 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | RiskVector 生成、RVK HMAC、severity 2/3 边界 | ✅ M3e（授权 API 消费尚未接入） |
 | 受控失败 `NtTerminateProcess` | ✅ M3a |
 | 延迟导入（外层 dir 清零、Stub 还原后由目标延迟加载器解析） | ✅（x64/x86 真实 lld-link 样本） |
+| x86 ASLR（M1b 非 CFG） | ✅（外层 reloc 表 + Stub 归约 hash；CFG x86 仍固定首选基址） |
 | Bound Import 忽略 / 清零 | ✅（Stub 恢复后清除 DataDirectory[11]） |
 | CLR、DLL、完整反调试 | ⏳ 后续 |
 | M4：VM Engine / Thunk / 异常透明函数 / Native Escape | ⏳ 未开始 |
@@ -136,13 +137,14 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **66 项**，覆盖：
+当前共 **68 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
 - 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头、Overlay 篡改；
 - M0/M1a/M1b 端到端（x64/x86）与 GCM/KW 自测；
 - x86 Stub 重定位、非默认 DLL、LZSS 压缩、C++ CLI x86；
 - 真实 lld-link 延迟导入样本（x64/x86）：外层 dir 清零、Stub 运行后由目标延迟加载器解析；
+- x86 高基址（0x7FFE0000）强制换基址样本：外层 reloc 表、Stub hash 归约、Python/C++ 加壳运行退出 42；
 - M2a：异常注册、TLS 回调、证书剥离、Overlay 保留、资源、CFG LoadConfig 副本、S14；
 - M3a–M3e：策略公钥窗口、策略 body、受控失败、基础反调试、RiskVector、CFG/LoadConfig 哈希；
 - C++ CLI 与 Python Builder 交叉验证。
@@ -168,8 +170,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 
 ## 已知限制与安全边界
 
-1. 仅支持 x64 PE32+ 与 x86 PE32 EXE；不支持 DLL、ARM64。x86 强制首选 ImageBase（清 DYNAMIC_BASE、
-   清外层重定位目录），不支持 ASLR；x86 Stub 是 Builder 重定位的非 PIC。
+1. 仅支持 x64 PE32+ 与 x86 PE32 EXE；不支持 DLL、ARM64。x86 M1b 非 CFG 目标支持 ASLR：Builder 在 Stub 尾部的空闲区生成外层重定位表，Stub 计算 hash 时按实际基址归约绝对项；真实高基址（0x7FFE0000 冲突）样本已验证。x86 CFG 目标、M0/M1a 仍固定首选 ImageBase。
 2. CLR 仍拒绝。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、
    线程级 TLS 由 Builder 拒绝。
 3. 延迟导入支持：外层 DataDirectory[13] 被清零，Stub 恢复原目录后由目标自带延迟加载器解析（真实 lld-link 样本通过）。Bound Import 目录在外层清零，Stub 恢复后也会把 DataDirectory[11] 清零，旧绑定地址不被使用；有绑定的目标仍按普通导入解析。

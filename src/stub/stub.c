@@ -514,6 +514,87 @@ static int stub_overlay_hash_ok(const uint8_t *om)
     return match ? 1 : 9;
 }
 
+static int stub_self_hash_ok(const uint8_t *stub_base, uint32_t stub_size,
+                             uint32_t reloc_rva, uint32_t reloc_size,
+                             const uint8_t *expected)
+{
+    uint64_t image_base = stub_image_base();
+    if (!image_base || !stub_base) return 0;
+    uint32_t preferred = 0;
+    {
+        const uint8_t *p = (const uint8_t *)(uintptr_t)image_base;
+        uint32_t e_lfanew = 0;
+        memcpy(&e_lfanew, p + 0x3C, 4);
+        if (e_lfanew < 0x40 || e_lfanew > 0x1000) return 0;
+        const uint8_t *opt = p + e_lfanew + 24;
+        uint16_t magic = 0;
+        memcpy(&magic, opt, 2);
+        if (magic == 0x10Bu) memcpy(&preferred, opt + 28, 4);
+        else if (magic == 0x20Bu) { uint64_t p64 = 0; memcpy(&p64, opt + 24, 8); preferred = (uint32_t)p64; }
+        else return 0;
+    }
+    if (!reloc_size) {
+        uint8_t digest[32];
+        shell_sha256(stub_base, stub_size, digest);
+        return shell_ct_memcmp(digest, expected, 32) == 0;
+    }
+    int32_t delta = (int32_t)((uint32_t)(uintptr_t)image_base - preferred);
+    if (delta == 0) {
+        uint8_t digest[32];
+        shell_sha256(stub_base, stub_size, digest);
+        return shell_ct_memcmp(digest, expected, 32) == 0;
+    }
+    uint32_t shell_rva = (uint32_t)((uintptr_t)stub_base - (uintptr_t)image_base);
+    const uint8_t *rt = (const uint8_t *)(uintptr_t)(image_base + reloc_rva);
+    uint32_t left = reloc_size;
+    uint32_t pos[512];
+    uint32_t npos = 0;
+    while (left >= 8u) {
+        uint32_t page = 0, bsize = 0;
+        memcpy(&page, rt, 4); memcpy(&bsize, rt + 4, 4);
+        if (bsize < 8u || bsize > left) return 0;
+        for (uint32_t o = 8u; o + 2u <= bsize; o += 2u) {
+            uint16_t e = 0; memcpy(&e, rt + o, 2);
+            if ((e >> 12) != 3u) continue;
+            uint32_t rva = page + (uint32_t)(e & 0x0FFFu);
+            if (rva < shell_rva || rva + 4u > shell_rva + stub_size) return 0;
+            if (npos >= (uint32_t)(sizeof(pos) / sizeof(pos[0]))) return 0;
+            pos[npos++] = rva - shell_rva;
+        }
+        rt += bsize; left -= bsize;
+    }
+    if (left != 0u) return 0;
+    /* Insertion sort positions (count is small). */
+    for (uint32_t i = 1; i < npos; i++) {
+        uint32_t v = pos[i], j = i;
+        while (j > 0 && pos[j - 1] > v) { pos[j] = pos[j - 1]; j--; }
+        pos[j] = v;
+    }
+    shell_sha256_ctx hc;
+    shell_sha256_init(&hc);
+    uint32_t last = 0;
+    for (uint32_t i = 0; i < npos; i++) {
+        uint32_t p = pos[i];
+        if (p < last || p + 4u > stub_size) return 0;
+        if (p == last) {
+            uint32_t w = 0; memcpy(&w, stub_base + p, 4);
+            w = (uint32_t)(w - (uint32_t)delta);
+            shell_sha256_update(&hc, (const uint8_t *)&w, 4);
+            last = p + 4u;
+        } else {
+            shell_sha256_update(&hc, stub_base + last, p - last);
+            uint32_t w = 0; memcpy(&w, stub_base + p, 4);
+            w = (uint32_t)(w - (uint32_t)delta);
+            shell_sha256_update(&hc, (const uint8_t *)&w, 4);
+            last = p + 4u;
+        }
+    }
+    if (last < stub_size) shell_sha256_update(&hc, stub_base + last, stub_size - last);
+    uint8_t digest[32];
+    shell_sha256_final(&hc, digest);
+    return shell_ct_memcmp(digest, expected, 32) == 0;
+}
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -528,6 +609,7 @@ static int verify_metadata(const uint8_t *meta)
     const uint8_t *pold;
     uint8_t content_hash[32];
     uint32_t policy_checks = 0, policy_response = 2, policy_privacy = 0, policy_whitelist = 0;
+    uint32_t x86_reloc_rva = 0, x86_reloc_size = 0;
 
     if (!stub_meta_fits(meta, 32u)) return __LINE__;
     if (h->magic != META_MAGIC) return __LINE__;
@@ -657,12 +739,25 @@ static int verify_metadata(const uint8_t *meta)
     idx = find_tlv(refs, count, TLV_RT_MAC);
     rt_off = refs[idx].offset; rt_len = refs[idx].size;
 
-    /* Stub image hash. */
+    /* Stub image hash.  x86 ASLR may have relocated absolute words; normalize
+     * them back to the preferred base before hashing. */
     {
         const uint8_t *stub_base = meta - SHELL_STUB_METADATA_OFFSET;
         idx = find_tlv(refs, count, TLV_STUB_HASH);
-        shell_sha256(stub_base, se->stub_size, digest);
-        if (shell_ct_memcmp(digest, meta + refs[idx].offset, 32)) return __LINE__;
+        {
+            uint64_t ib = stub_image_base();
+            if (ib) {
+                const uint8_t *hp = (const uint8_t *)(uintptr_t)ib;
+                uint32_t e = 0; memcpy(&e, hp + 0x3C, 4);
+                if (e >= 0x40 && e <= 0x1000) {
+                    uint32_t dd = e + 24u + SHELL_OPT_DATA_DIR_OFF + 5u * 8u;
+                    memcpy(&x86_reloc_rva, hp + dd, 4);
+                    memcpy(&x86_reloc_size, hp + dd + 4, 4);
+                }
+            }
+        }
+        if (!stub_self_hash_ok(stub_base, se->stub_size, x86_reloc_rva, x86_reloc_size,
+                               meta + refs[idx].offset)) return __LINE__;
     }
 
     /* CONTENT_HASH and metadata signature. */
@@ -959,8 +1054,9 @@ static int verify_metadata(const uint8_t *meta)
             {
                 int sh_i = find_tlv(refs, count, TLV_STUB_HASH);
                 if (sh_i < 0) return __LINE__;
-                shell_sha256(meta - SHELL_STUB_METADATA_OFFSET, se->stub_size, digest);
-                if (shell_ct_memcmp(digest, meta + refs[sh_i].offset, 32)) return __LINE__;
+                if (!stub_self_hash_ok(meta - SHELL_STUB_METADATA_OFFSET, se->stub_size,
+                                       x86_reloc_rva, x86_reloc_size,
+                                       meta + refs[sh_i].offset)) return __LINE__;
                 shell_hmac_sha256_meta(rik, 32, meta, size, rt_off, rt_len, mac);
                 if (shell_ct_memcmp(mac, meta + rt_off, 32)) return __LINE__;
             }

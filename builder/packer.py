@@ -62,6 +62,32 @@ def apply_stub_relocations(stub_img: bytearray, layout: dict, pe, rva: int, relo
     meta_va = (pe.image_base + rva + 0x10000) & 0xFFFFFFFF
     off = stub_img.find(magic)
     struct.pack_into("<I", stub_img, off, meta_va)
+    return off
+
+
+def build_x86_outer_reloc_table(stub_img: bytearray, relocs: list[int], magic_off: int,
+                                rva: int, table_offset: int = 0xF000) -> tuple[int, int]:
+    """Build an outer IMAGE_BASE_RELOCATION table for the x86 Stub image."""
+    positions = sorted(set(int(x) for x in relocs) | {int(magic_off)})
+    blocks: dict[int, list[int]] = {}
+    for pos in positions:
+        if pos < 0 or pos + 4 > len(stub_img):
+            raise ValueError("x86 stub relocation outside image")
+        va = rva + pos
+        page = va & ~0xFFF
+        blocks.setdefault(page, []).append(va & 0xFFF)
+    table = bytearray()
+    for page in sorted(blocks):
+        offs = sorted(set(blocks[page]))
+        size = (8 + 2 * len(offs) + 3) & ~3
+        table += struct.pack("<II", page, size)
+        for off in offs:
+            table += struct.pack("<H", 0x3000 | off)
+        table += b"\x00" * (size - 8 - 2 * len(offs))
+    if table_offset + len(table) > len(stub_img):
+        raise ValueError("x86 outer reloc table does not fit in stub padding")
+    stub_img[table_offset:table_offset + len(table)] = table
+    return rva + table_offset, len(table)
 
 
 def _primary_section(pe):
@@ -298,13 +324,17 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
             pe.data = dd
     elif pe.datadir(9) != (0, 0):
         raise ValueError("E_TLS_UNSUPPORTED: TLS is only supported in M1b")
+    x86_aslr = (not pe.x64 and mode == "m1b" and cfg is None)
     if not pe.x64:
-        # The x86 Stub is relocated by the Builder to the input's preferred
-        # ImageBase and is not Loader-relocatable. Force the preferred base.
         d = bytearray(pe.data)
-        dll = struct.unpack_from("<H", d, pe.opt + 70)[0] & ~0x40
-        struct.pack_into("<H", d, pe.opt + 70, dll)
-        struct.pack_into("<II", d, pe.data_dir_offset + 5 * 8, 0, 0)
+        if x86_aslr:
+            dll = struct.unpack_from("<H", d, pe.opt + 70)[0] | 0x40
+            struct.pack_into("<H", d, pe.opt + 70, dll)
+        else:
+            # The x86 Stub is Builder-relocated and not Loader-relocatable.
+            dll = struct.unpack_from("<H", d, pe.opt + 70)[0] & ~0x40
+            struct.pack_into("<H", d, pe.opt + 70, dll)
+            struct.pack_into("<II", d, pe.data_dir_offset + 5 * 8, 0, 0)
         pe.data = d
     if any(s.name == ".shl" for s in pe.sections):
         raise ValueError("input already contains .shl (refusing double pack)")
@@ -312,7 +342,11 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     if len(stub_img) != int(layout["stub_size"]):
         raise ValueError("stub image size mismatch")
     rva = new_section_rva(pe)
-    apply_stub_relocations(stub_img, layout, pe, rva, relocs)
+    magic_off = apply_stub_relocations(stub_img, layout, pe, rva, relocs)
+    x86_reloc_rva = x86_reloc_size = 0
+    if x86_aslr:
+        x86_reloc_rva, x86_reloc_size = build_x86_outer_reloc_table(
+            stub_img, relocs, magic_off, rva)
     tail_rva = int(layout["tail_jump_rva"])
     # Builder-patched direct rel32 from the tail jump to the original OEP.
     disp = pe.entry_rva - (rva + tail_rva + 5)
@@ -403,6 +437,11 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         end = section_data_end(pe)
         if len(pe.data) > end:
             pack_pe = dataclasses.replace(pe, data=bytes(pe.data[:end]))
+    if x86_aslr:
+        d = bytearray(pack_pe.data)
+        struct.pack_into("<II", d, pack_pe.data_dir_offset + 5 * 8,
+                         x86_reloc_rva, x86_reloc_size)
+        pack_pe = dataclasses.replace(pack_pe, data=bytes(d))
     packed = build_packed_pe(pack_pe, shell_data, int(layout["entry_offset"]))
     if overlay:
         packed += overlay

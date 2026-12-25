@@ -77,6 +77,7 @@ class M2Tests(unittest.TestCase):
         cls.s_cfg32 = ROOT / "build/samples/sample_cfg_x86.exe"
         cls.s_delay64 = ROOT / "build/samples/sample_delay_x64.exe"
         cls.s_delay32 = ROOT / "build/samples/sample_delay_x86.exe"
+        cls.s_rebase32 = ROOT / "build/samples/sample_x86_rebase.exe"
 
     def _run64(self, exe):
         if not self.wine64:
@@ -120,6 +121,25 @@ class M2Tests(unittest.TestCase):
         out_pe = parse_pe(out.read_bytes())
         self.assertEqual(out_pe.datadir(4), (0, 0))
         self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_x86_aslr_rebase(self):
+        out = self.tmpdir / "rebase32.exe"
+        packer.pack_file(self.s_rebase32, out, mode="m1b")
+        pe = parse_pe(out.read_bytes())
+        self.assertTrue(pe.dll_characteristics & 0x40)
+        self.assertNotEqual(pe.datadir(5), (0, 0))
+        self.assertEqual(self._run32(out).returncode, 42)
+
+    def test_cpp_x86_aslr_rebase(self):
+        if not self.wine64:
+            self.skipTest("Wine64 not available")
+        env = dict(os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="winedbg.exe=d",
+                   WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9"))
+        out = self.tmpdir / "rebase32_cpp.exe"
+        r = run([self.wine64, str(ROOT / "dist/shellpack.exe"), str(self.s_rebase32),
+                 str(out), "--m1b"], env=env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(self._run32(out).returncode, 42)
 
     def test_delay_imports_x64(self):
         out = self.tmpdir / "delay64.exe"

@@ -122,6 +122,25 @@ def build_cfg_sample(outdir: Path, cc: Path, strip: Path, outname: str) -> None:
     print(f"sample CFG: {outdir / outname}")
 
 
+def build_x86_rebase_sample(outdir: Path, cc: Path, strip: Path, outname: str) -> None:
+    raw = outdir / (outname + ".raw.exe")
+    cmd = [str(cc), "-O2", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+           "-nostdlib", "-Wl,--entry=mainCRTStartup", "-Wl,--subsystem,console",
+           "-Wl,--no-insert-timestamp", "-Wl,--image-base,0x7FFE0000",
+           "-o", str(raw), str(ROOT / "samples/sample_x86_rebase.c"), "-lkernel32"]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    r = subprocess.run([str(strip), "--strip-all", "-o", str(outdir / outname), str(raw)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    raw.unlink(missing_ok=True)
+    print(f"sample REBASE: {outdir / outname}")
+
+
 def build_delay_sample(outdir: Path, cc: Path, lld: Path, libdir: Path,
                        outname: str, x86: bool) -> None:
     obj = outdir / (outname + ".delay.o")
@@ -177,6 +196,8 @@ def main() -> int:
     build_delay_sample(outdir, CC32, TOOLCHAIN / "lld-link",
                        TOOLCHAIN.parent / "i686-w64-mingw32/lib",
                        "sample_delay_x86.exe", True)
+    build_x86_rebase_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-strip",
+                            "sample_x86_rebase.exe")
     return 0
 
 
