@@ -216,6 +216,20 @@ int shell_restore_full_payload(uint8_t *payload, uint32_t payload_size,
             off += n;
         }
     }
+    /* Restore all data directories before resolving mscoree/_CorExeMain.  CLR
+       components can read their COM descriptor as soon as mscoree is loaded. */
+    {
+        const uint8_t *hdr = (const uint8_t *)(uintptr_t)image_base;
+        uint32_t e_lfanew = r32(hdr + 0x3C);
+        if (e_lfanew >= 0x40 && e_lfanew <= 0x10000) {
+            uint64_t dd_addr = image_base + e_lfanew + 24 + SHELL_OPT_DATA_DIR_OFF;
+            uint32_t old_dd = 0;
+            if (shell_protect_memory((void *)(uintptr_t)dd_addr, 128, 0x04u, &old_dd) == 0) {
+                memcpy((void *)(uintptr_t)dd_addr, datadir_table, 128);
+                shell_protect_memory((void *)(uintptr_t)dd_addr, 128, old_dd, NULL);
+            }
+        }
+    }
     /* Zero the plaintext payload blob after the sections have been restored. */
     {
         uint32_t oldp = 0;

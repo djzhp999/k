@@ -1074,8 +1074,6 @@ static void strip_certificate(PEInfo& pe)
 
 static void prepare_m1b(PEInfo& pe, M1aContext& out)
 {
-    if (pe.dirs[14].first != 0 || pe.dirs[14].second != 0)
-        throw PackError("E_M1_CLR_UNSUPPORTED: CLR directory is not supported in M1b");
     std::vector<uint8_t> plain;
     for (const auto& sec : pe.sections) {
         uint32_t n = sec.vsize ? std::min(sec.vsize, sec.rsize) : sec.rsize;
@@ -1101,7 +1099,7 @@ static void prepare_m1b(PEInfo& pe, M1aContext& out)
             std::fill(pe.data.begin() + sec.roff, pe.data.begin() + sec.roff + sec.rsize, 0);
     }
     // Remove Loader-facing tables; Stub restores the original header at the end.
-    for (int idx : {1, 3, 5, 9, 10, 11, 12, 13}) {
+    for (int idx : {1, 3, 5, 9, 10, 11, 12, 13, 14}) {
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8, 0);
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8 + 4, 0);
     }
@@ -1321,6 +1319,22 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             if (std::memcmp(check, header_hash, 32) != 0) throw PackError("outer header changed during re-sign");
         }
         write_file(outputPath, packed);
+        if (pe.dirs[14].first || pe.dirs[14].second) {
+            std::wstring src_cfg = inputPath + L".config";
+            std::wstring out_cfg = outputPath + L".config";
+            if (GetFileAttributesW(src_cfg.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                write_file(out_cfg, read_file(src_cfg));
+            } else {
+                const char cfg[] =
+                    "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+                    "<configuration>\n"
+                    "  <startup>\n"
+                    "    <supportedRuntime version=\"v4.0\" sku=\".NETFramework,Version=v4.5\" />\n"
+                    "  </startup>\n"
+                    "</configuration>\n";
+                write_file(out_cfg, std::vector<uint8_t>(cfg, cfg + sizeof(cfg) - 1));
+            }
+        }
 
         report = {};
         report.input = inputPath;

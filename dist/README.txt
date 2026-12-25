@@ -6,7 +6,7 @@
 重要：
 - 必须保持 data/ 目录（8 个必需数据文件）与两个 exe 位于同一目录；发布包含额外 policy_next_priv.bin / policy_next_pub.bin（共 10 个文件），用于策略轮换测试和下一版策略签名。
 - M0 是明文基线，仅供链路验证；请使用 M1b（--m1b）做正式功能验证。
-- 目前仅支持 x64 PE32+ 与 x86 PE32 EXE；DLL、TLS raw data、CLR、COFF 符号表会被拒绝。
+- 目前仅支持 x64 PE32+ 与 x86 PE32 EXE；CLR/.NET EXE 已支持，但必须保留输出同名 `.config`；DLL、TLS raw data、COFF 符号表会被拒绝。
 - M1b 支持 exception 目录、TLS 进程启动回调（无 raw data）、LoadConfig/CFG、资源目录、证书剥离与非证书 Overlay；延迟导入与 Bound Import 目录按 M1 规则清零/恢复，真实延迟导入样本通过。
 - M3a+ 支持策略公钥轮换窗口、策略下限 2（拒绝 v1）、受控失败、策略 checks/response/privacy/whitelist body、PEB/NtGlobalFlag/NtQueryInformationProcess 基础反调试、RiskVector 生成，以及 CFG/LoadConfig 副本哈希校验。
 - M3f 增加 OUTER_HEADER_HASH 外层头哈希校验；失败退出码低字节固定为 0xDE。

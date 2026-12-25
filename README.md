@@ -10,7 +10,7 @@
 - C++ Builder 核心 + Win32 原生 GUI + C++ CLI；Python Builder 作为参考实现和独立校验器
 
 M1b 对输入目标支持：Exception、LoadConfig（含 CFG）、资源、非证书 Overlay、证书表（剥离后运行）、
-EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw data、DLL TLS、线程级 TLS 仍被拒绝。
+EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR/.NET EXE 已支持，但需要同名 `.config`（Builder 会自动生成或复制）；DLL、TLS raw data、DLL TLS、线程级 TLS 仍被拒绝。
 
 - 设计文档：[商业加密壳开发文档-v1.1.md](商业加密壳开发文档-v1.1.md)
 - v1.0 评审记录：[评审意见-v1.0.md](评审意见-v1.0.md)
@@ -41,7 +41,8 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | 延迟导入（外层 dir 清零、Stub 还原后由目标延迟加载器解析） | ✅（x64/x86 真实 lld-link 样本） |
 | x86 ASLR（M1b 非 CFG） | ✅（外层 reloc 表 + Stub 归约 hash；CFG x86 仍固定首选基址） |
 | Bound Import 忽略 / 清零 | ✅（Stub 恢复后清除 DataDirectory[11]） |
-| CLR、DLL、完整反调试 | ⏳ 后续 |
+| CLR/.NET EXE + `.config` | ✅ M1b（外层 CLR 目录清零，Stub 恢复后调用 mscoree `_CorExeMain`；Builder 生成/复制 `.config`） |
+| DLL、完整反调试 | ⏳ 后续 |
 | M4：VM Engine / Thunk / 异常透明函数 / Native Escape | ⏳ 未开始 |
 | M5：授权、DLL reason、CI L0–L4、SBOM/发布治理 | ⏳ 未开始 |
 | C++ Builder 核心 / CLI | ✅（与 Python Builder / 独立校验器对照） |
@@ -137,7 +138,7 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **68 项**，覆盖：
+当前共 **71 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
 - 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头、Overlay 篡改；
@@ -145,6 +146,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - x86 Stub 重定位、非默认 DLL、LZSS 压缩、C++ CLI x86；
 - 真实 lld-link 延迟导入样本（x64/x86）：外层 dir 清零、Stub 运行后由目标延迟加载器解析；
 - x86 高基址（0x7FFE0000）强制换基址样本：外层 reloc 表、Stub hash 归约、Python/C++ 加壳运行退出 42；
+- CLR/.NET 样本（x64/x86）：Builder 生成 `.config`，Stub 调用 `mscoree!_CorExeMain`，程序输出 hello 并退出 42；
 - M2a：异常注册、TLS 回调、证书剥离、Overlay 保留、资源、CFG LoadConfig 副本、S14；
 - M3a–M3e：策略公钥窗口、策略 body、受控失败、基础反调试、RiskVector、CFG/LoadConfig 哈希；
 - C++ CLI 与 Python Builder 交叉验证。
@@ -171,13 +173,13 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 ## 已知限制与安全边界
 
 1. 仅支持 x64 PE32+ 与 x86 PE32 EXE；不支持 DLL、ARM64。x86 M1b 非 CFG 目标支持 ASLR：Builder 在 Stub 尾部的空闲区生成外层重定位表，Stub 计算 hash 时按实际基址归约绝对项；真实高基址（0x7FFE0000 冲突）样本已验证。x86 CFG 目标、M0/M1a 仍固定首选 ImageBase。
-2. CLR 仍拒绝。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、
-   线程级 TLS 由 Builder 拒绝。
+2. CLR/.NET EXE 支持：外层 CLR 目录清零，Stub 恢复区段/数据目录后调用 `mscoree!_CorExeMain`；**必须保留输出同名的 `exe.config`**，否则 CLR 无法选择运行时。Builder 若发现输入同名 `.config` 会复制，否则生成带 `supportedRuntime v4.0` 的配置；若输入配置存在但缺少 `supportedRuntime`，当前仍会原样复制，CLR 可能失败。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、线程级 TLS 由 Builder 拒绝。
 3. 延迟导入支持：外层 DataDirectory[13] 被清零，Stub 恢复原目录后由目标自带延迟加载器解析（真实 lld-link 样本通过）。Bound Import 目录在外层清零，Stub 恢复后也会把 DataDirectory[11] 清零，旧绑定地址不被使用；有绑定的目标仍按普通导入解析。
 4. x86/x64 CFG 的真实 Windows 强制执行行为未在本环境验证；Wine 下样本通过。
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。
 6. 外层 PE 头已有 `OUTER_HEADER_HASH` 并在 S1 校验；但 Windows Loader 可能已在 Stub 之前处理 TLS/LoadConfig，且把入口改到 Stub 之外不会经过该校验。Authenticode 尚未实现；输出会剥离证书表。
 6.1 `SHELL_MIN_POLICY_VERSION=2`，策略版本 1 的包会被 Builder/Stub 拒绝；后续提高策略版本时必须同步提高这个编译期下限。
+6.2 CLR/.NET 输出需要同名 `.config`；如果只复制 exe、不复制 `.config`，CLR 无法选择运行时。Builder 会在输出旁生成或复制该文件。
 7. Overlay 已有 `OVERLAY_META` 与运行时文件哈希校验；如果文件路径不可访问或无法读取，会按完整性失败处理。覆盖开始时 Stub 读取的是自身文件末尾的 Overlay。
 8. `STUB_HASH`/`RT_MAC` 是 Stub 自校验；补丁版 Stub 可绕过。RK 分片嵌在 Stub 中，M4 VM/Anti-Dump 未实现。
 9. 未实现 `STAGE_MARKER`、`AUTH_BLOB`、`VM_ENTRY_TABLE`、`LAYOUT_DESC`。
@@ -189,7 +191,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 ## 后续里程碑（v1.1 §9）
 
 - **M1 剩余**：DLL loader-lock 路径、Authenticode/GC 外层头策略。
-- **M2a 已完成**；剩余：CLR 支持及相关加载/异常语义。
+- **M2a 已完成**；剩余：DLL 支持及相关加载/异常语义。
 - **M3a–M3e 已完成**；剩余：授权 API 接入 RiskVector、完整反调试项、更多策略 body 字段。
 - **M4**：VM Engine、异常透明函数、Thunk、Native Escape、静态异常表注册。
 - **M5**：授权（离线/在线）、DLL reason 分发、CI L0–L4、SBOM/发布治理。

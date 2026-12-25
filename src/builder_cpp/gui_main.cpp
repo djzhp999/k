@@ -198,7 +198,7 @@ void do_pack(HWND hwnd)
         L"Stub 哈希：" + rep.stub_hash_hex.substr(0, 16) + L"...\n\n" +
         (m1b ? L"模式：M1b（AES-256-GCM 完整载荷；Stub 还原 IAT/重定位）"
              : (m1a ? L"模式：M1a（AES-256-GCM 加密 OEP 段）" : L"模式：M0 明文基线")) +
-        std::wstring(L"\n\n提示：M1b 当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay；仍属开发阶段。");
+        std::wstring(L"\n\n提示：M1b 当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay / CLR；CLR 输出需保留同名 .config。");
     set_status(L"成功：" + out, kOk);
     MessageBoxW(hwnd, summary.c_str(), L"加壳完成", MB_ICONINFORMATION | MB_OK);
 }
@@ -259,7 +259,7 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                                    g_inst, nullptr);
         set_font(g_status, g_font);
         g_footer = make_label(hwnd, 204,
-                              L"开发版：请使用 M1b 做加密测试；当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay。\n"
+                              L"开发版：请使用 M1b 做加密测试；当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay / CLR；CLR 输出需保留同名 .config。\n"
                               L"请勿用于生产发布；仍为开发原型。",
                               20, 394, 650, 34, g_small);
         (void)g_footer;

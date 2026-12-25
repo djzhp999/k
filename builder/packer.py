@@ -258,8 +258,6 @@ def _strip_certificate(pe):
 
 def _prepare_m1b(pe, keys):
     """Full-section protection. Exception/LoadConfig support is M2; cert is stripped."""
-    if pe.datadir(14) != (0, 0):
-        raise ValueError("E_M1_CLR_UNSUPPORTED: CLR directory is not supported in M1b")
     data = bytearray(pe.data)
     chunks = []
     for sec in pe.sections:
@@ -287,7 +285,7 @@ def _prepare_m1b(pe, keys):
         if sec.raw_size:
             data[sec.raw_offset:sec.raw_offset + sec.raw_size] = b"\x00" * sec.raw_size
     # Remove loader-facing tables; Stub restores the original header after payload restore.
-    for idx in (1, 3, 5, 9, 10, 11, 12, 13):
+    for idx in (1, 3, 5, 9, 10, 11, 12, 13, 14):
         struct.pack_into("<II", data, pe.data_dir_offset + idx * 8, 0, 0)
     pe.data = data
     payload = dict(rva=1, size=len(ct), cipher=1, nonce=nonce, tag=tag, reserved=reserved)
@@ -477,6 +475,19 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     if hashlib.sha256(packed[:out_pe.size_of_headers]).digest() != header_hash:
         raise ValueError("outer header changed during re-sign")
     out_path.write_bytes(packed)
+    if pe.datadir(14) != (0, 0):
+        src_cfg = Path(str(in_path) + ".config")
+        out_cfg = Path(str(out_path) + ".config")
+        if src_cfg.exists():
+            out_cfg.write_bytes(src_cfg.read_bytes())
+        else:
+            out_cfg.write_text(
+                '<?xml version="1.0" encoding="utf-8"?>\n'
+                '<configuration>\n'
+                '  <startup>\n'
+                '    <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.5" />\n'
+                '  </startup>\n'
+                '</configuration>\n', encoding="utf-8")
     report = dict(
         input=str(in_path), output=str(out_path), original_entry=pe.entry_rva,
         new_section_rva=rva, new_entry=out_pe.entry_rva, new_section_raw=new.raw_offset,

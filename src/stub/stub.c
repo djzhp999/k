@@ -595,6 +595,38 @@ static int stub_self_hash_ok(const uint8_t *stub_base, uint32_t stub_size,
     return shell_ct_memcmp(digest, expected, 32) == 0;
 }
 
+static int stub_call_clr_exe(uint32_t original_oep, uint32_t original_size_image,
+                             uint32_t original_size_headers)
+{
+    uint64_t image_base = stub_image_base();
+    if (!image_base) return 0;
+    const uint8_t *p = (const uint8_t *)(uintptr_t)image_base;
+    uint32_t e_lfanew = 0;
+    memcpy(&e_lfanew, p + 0x3C, 4);
+    if (e_lfanew < 0x40 || e_lfanew > 0x1000) return 0;
+    uint64_t dd = (uint64_t)e_lfanew + 24u + SHELL_OPT_DATA_DIR_OFF + 14u * 8u;
+    uint32_t clr_rva = 0, clr_size = 0;
+    memcpy(&clr_rva, p + dd, 4);
+    memcpy(&clr_size, p + dd + 4, 4);
+    if (!clr_rva && !clr_size) return 0;
+    uint32_t opt_off = (uint32_t)e_lfanew + 24u;
+    {
+        uint32_t oldp = 0;
+        if (shell_protect_memory((void *)(uintptr_t)(p + opt_off + 16u), 48, 0x04u, &oldp) == 0) {
+            memcpy((void *)(uintptr_t)(p + opt_off + 16u), &original_oep, 4);
+            if (original_size_image)
+                memcpy((void *)(uintptr_t)(p + opt_off + 56u), &original_size_image, 4);
+            if (original_size_headers)
+                memcpy((void *)(uintptr_t)(p + opt_off + 60u), &original_size_headers, 4);
+            shell_protect_memory((void *)(uintptr_t)(p + opt_off + 16u), 48, oldp, NULL);
+        }
+    }
+    void *fnp = shell_resolve_module_export("mscoree.dll", "_CorExeMain");
+    if (!fnp) return -1;
+    ((void (SHELL_STDCALL *)(void))fnp)();
+    return 1;
+}
+
 static int verify_metadata(const uint8_t *meta)
 {
     const MetadataHeader *h = (const MetadataHeader *)meta;
@@ -1063,6 +1095,20 @@ static int verify_metadata(const uint8_t *meta)
             shell_wipe(rk, sizeof(rk));
             shell_wipe(rik, sizeof(rik));
             shell_wipe(mac, sizeof(mac));
+            {
+                uint32_t original_oep = 0, original_size_image = 0, original_size_headers = 0;
+                int oi = find_tlv(refs, count, TLV_OEP);
+                if (oi >= 0 && refs[oi].size >= 4u)
+                    memcpy(&original_oep, meta + refs[oi].offset, 4);
+                int zi = find_tlv(refs, count, TLV_IMAGE_SIZE);
+                if (zi >= 0 && refs[zi].size >= 12u) {
+                    memcpy(&original_size_image, meta + refs[zi].offset, 4);
+                    memcpy(&original_size_headers, meta + refs[zi].offset + 4, 4);
+                }
+                int clr = stub_call_clr_exe(original_oep, original_size_image, original_size_headers);
+                if (clr < 0) return __LINE__;
+                if (clr > 0) return __LINE__;
+            }
         }
     }
     return 0;
