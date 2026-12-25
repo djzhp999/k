@@ -94,6 +94,10 @@ class M3Tests(unittest.TestCase):
         out = self._pack("v4next.exe", 4, "policy_next")
         self.assertEqual(self._run64(out).returncode, 42)
 
+    def test_policy_version_floor_rejected_by_builder(self):
+        with self.assertRaises(Exception):
+            self._pack("v0.exe", 0, "policy")
+
     def test_policy_builder_rejects_out_of_window_signatures(self):
         with self.assertRaises(Exception):
             self._pack("v4cur.exe", 4, "policy")

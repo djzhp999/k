@@ -31,7 +31,7 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、资源目录、S14 复验 | ✅ M2a |
 | CFG 壳内 LoadConfig 副本 | ✅（x64/x86；真实 Windows 强制执行未在本环境验证） |
 | 策略公钥轮换窗口 | ✅ M3a（当前/下一版策略公钥，窗口 2..4） |
-| 策略 body / 基础反调试 / RiskVector 生成 | ✅ M3d（checks=PEB+NtGlobalFlag+NtQueryInformationProcess；response/privacy/whitelist；RVK HMAC；severity 2/3 边界） |
+| 策略 body / 基础反调试 / RiskVector 生成 | ✅ M3e（checks=PEB+NtGlobalFlag+NtQueryInformationProcess；response/privacy/whitelist；RVK HMAC 校验；severity 2/3 边界） |
 | 受控失败 | ✅ M3a（NtTerminateProcess 退出码，无法解析时回退 ud2） |
 | 延迟/Bound 导入、CLR | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
@@ -134,7 +134,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 # 若环境有 GNU make，也可用：make test
 ```
 
-覆盖（当前共 58 项）：
+覆盖（当前共 59 项）：
 
 - PE 结构：新增 `.shl`、入口、原数据目录保留、SizeOfImage/Headers；
 - 元数据：TLV 集合、CRC 例外、content hash、签名、策略签名、RT_MAC、STUB_HASH；
@@ -186,7 +186,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 8.1 GUI 使用 M0/M1a/M1b 三档单选，默认 M1b；带 Exception/LoadConfig/CLR 的输入在 M1b 下会明确报错，可切到 M1a/M0（均非完整保护）。
 9. C++ Builder 与 Python Builder 均实现 M0/M1a/M1b 并保持测试一致；GUI 尚无反调试/VM/授权配置项。
 10. **与 v1.1 S8 的当前偏差**：M1b 在 EXE 入口由 Stub 调用 `LdrLoadDll` 加载静态依赖，并直接用 PEB 导出表解析函数；尚未按 v1.1 构造外层明文导入目录/壳私有 IAT（`.shd`）。该做法在本机 Wine 的 EXE 样本上已通过（含 winmm 非默认 DLL），但不满足文档对 DLL loader-lock 的约束；支持 DLL 前必须改回外层导入目录方案或调整文档。
-11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、完整反调试/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。M3d 仅实现 PEB/NtGlobalFlag 与 NtQueryInformationProcess 基础检查及 RiskVector 生成；RiskVector 的授权 API 消费、硬件断点/时序类反调试与更多策略 body 字段仍待后续。
+11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、完整反调试/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。M3e 实现 PEB/NtGlobalFlag 与 NtQueryInformationProcess 基础检查、RiskVector 生成与内部 HMAC 校验；授权 API 接入、硬件断点/时序类反调试与更多策略 body 字段仍待后续。
 
 ## 后续里程碑（按 v1.1 §9）
 

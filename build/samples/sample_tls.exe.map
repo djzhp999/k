@@ -1,11 +1,11 @@
 Address  Size     Align Out     In      Symbol
 00001000 00000036  4096 .text
-00001000 0000002c    16         /tmp/sample_tls-c8cfe8.o:(.text)
+00001000 0000002c    16         /tmp/sample_tls-9c261d.o:(.text)
 00001000 00000000     0                 tls_cb
 00001020 00000000     0                 mainCRTStartup
 00002000 00000083  4096 .rdata
 00003000 00000008  4096 .data
-00003000 00000008     8         /tmp/sample_tls-c8cfe8.o:(.data)
+00003000 00000008     8         /tmp/sample_tls-9c261d.o:(.data)
 00003000 00000000     0                 keep_tls
-00003008 00000000     4         /tmp/sample_tls-c8cfe8.o:(.bss)
+00003008 00000000     4         /tmp/sample_tls-9c261d.o:(.bss)
 00004000 0000000c  4096 .reloc

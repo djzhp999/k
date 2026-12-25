@@ -425,6 +425,17 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp,
     uint32_t ilen = make_info(info, "risk-vector", kp->key_version);
     shell_hkdf_sha256(rk, 32, kp->salt, 32, info, ilen, rvk, 32);
     shell_hmac_sha256(rvk, 32, risk, 44, risk + 44);
+    {
+        uint8_t verify_mac[32];
+        shell_hmac_sha256(rvk, 32, risk, 44, verify_mac);
+        if (shell_ct_memcmp(verify_mac, risk + 44, 32) != 0) {
+            shell_wipe(info, sizeof(info));
+            shell_wipe(rvk, sizeof(rvk));
+            shell_wipe(verify_mac, sizeof(verify_mac));
+            return 0;
+        }
+        shell_wipe(verify_mac, sizeof(verify_mac));
+    }
     shell_wipe(info, sizeof(info));
     shell_wipe(rvk, sizeof(rvk));
     if (flags & 5u) return 0;              /* severity 3 is always fatal */
