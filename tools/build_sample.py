@@ -147,6 +147,7 @@ def main() -> int:
     build_resource_sample(outdir, CC64, TOOLCHAIN / "x86_64-w64-mingw32-windres", "sample_res.exe")
     build_resource_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-windres", "sample_res_x86.exe")
     build_cfg_sample(outdir, CC64, TOOLCHAIN / "x86_64-w64-mingw32-strip", "sample_cfg.exe")
+    build_cfg_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-strip", "sample_cfg_x86.exe")
     return 0
 
 

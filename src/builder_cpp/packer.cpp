@@ -858,17 +858,27 @@ struct CfgCopy {
 
 static bool parse_loadcfg(const PEInfo& pe, CfgCopy& out)
 {
-    if (!pe.x64) return false;
     uint32_t lc_rva = pe.dirs[10].first, lc_size = pe.dirs[10].second;
     if (!lc_rva && !lc_size) return false;
-    if (!lc_rva || lc_size < 0x98) throw PackError("E_CFG_UNSUPPORTED: malformed LoadConfig directory");
+    if (!lc_rva || lc_size < (pe.x64 ? 0x98u : 0x60u))
+        throw PackError("E_CFG_UNSUPPORTED: malformed LoadConfig directory");
     uint32_t raw = 0;
     if (!rva_to_raw(pe, lc_rva, raw)) throw PackError("E_CFG_UNSUPPORTED: LoadConfig not in a section");
-    uint64_t check_va = rd64(pe.data, raw + 112);
-    uint64_t dispatch_va = rd64(pe.data, raw + 120);
-    uint64_t table_va = rd64(pe.data, raw + 128);
-    uint64_t count = rd64(pe.data, raw + 136);
-    uint32_t flags = rd32(pe.data, raw + 144);
+    uint64_t check_va, dispatch_va, table_va, count;
+    uint32_t flags;
+    if (pe.x64) {
+        check_va = rd64(pe.data, raw + 112);
+        dispatch_va = rd64(pe.data, raw + 120);
+        table_va = rd64(pe.data, raw + 128);
+        count = rd64(pe.data, raw + 136);
+        flags = rd32(pe.data, raw + 144);
+    } else {
+        check_va = rd32(pe.data, raw + 72);
+        dispatch_va = rd32(pe.data, raw + 76);
+        table_va = rd32(pe.data, raw + 80);
+        count = rd32(pe.data, raw + 84);
+        flags = rd32(pe.data, raw + 88);
+    }
     if (!(flags & 0x100u) || !table_va || count == 0 || count > 0x100000ULL) return false;
     if (table_va < pe.image_base) throw PackError("E_CFG_UNSUPPORTED: Guard CF table below image base");
     uint32_t table_rva = (uint32_t)(table_va - pe.image_base);
@@ -879,7 +889,7 @@ static bool parse_loadcfg(const PEInfo& pe, CfgCopy& out)
     out.lc_rva = lc_rva; out.lc_size = lc_size;
     out.lc_copy.assign(pe.data.begin() + raw, pe.data.begin() + raw + lc_size);
     out.table.assign(pe.data.begin() + table_raw, pe.data.begin() + table_raw + (size_t)count * 4u);
-    out.table_off = 128;
+    out.table_off = pe.x64 ? 128u : 80u;
     auto to_rva = [&](uint64_t va) -> uint32_t {
         if (va < pe.image_base || va >= pe.image_base + pe.size_image) return 0;
         return (uint32_t)(va - pe.image_base);

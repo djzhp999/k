@@ -364,7 +364,6 @@ static int stub_decrypt_payload(const uint8_t *meta, const TlvRef *refs,
     return ok;
 }
 
-#if SHELL_ARCH_X64
 static int stub_write_saved_ptr(uint64_t image_base, uint32_t rva, uintptr_t value)
 {
     void *p = (void *)(uintptr_t)(image_base + rva);
@@ -374,7 +373,6 @@ static int stub_write_saved_ptr(uint64_t image_base, uint32_t rva, uintptr_t val
     if (shell_protect_memory(p, sizeof(value), old, NULL) != 0) return 0;
     return 1;
 }
-#endif
 
 static int verify_metadata(const uint8_t *meta)
 {
@@ -602,7 +600,6 @@ static int verify_metadata(const uint8_t *meta)
                         return __LINE__;
                     }
                     uint64_t image_base = stub_image_base();
-#if SHELL_ARCH_X64
                     uint32_t cfg_check_rva = 0, cfg_dispatch_rva = 0;
                     uintptr_t saved_check = 0, saved_dispatch = 0;
                     int cfg_copy = 0;
@@ -627,9 +624,6 @@ static int verify_metadata(const uint8_t *meta)
                             cfg_copy = 1;
                         }
                     }
-#else
-                    (void)lc_i;
-#endif
                     uint8_t *blob = (uint8_t *)(uintptr_t)(image_base + pl->payload_rva);
                     uint8_t *decoded = NULL;
                     uint8_t *restore_ptr = blob;
@@ -658,7 +652,6 @@ static int verify_metadata(const uint8_t *meta)
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
                     }
-#if SHELL_ARCH_X64
                     if (cfg_copy) {
                         if (cfg_check_rva && saved_check && !stub_write_saved_ptr(image_base, cfg_check_rva, saved_check)) {
                             if (decoded) shell_free_pages(decoded);
@@ -671,7 +664,6 @@ static int verify_metadata(const uint8_t *meta)
                             return __LINE__;
                         }
                     }
-#endif
                     if (!shell_register_exceptions(meta + refs[ex_i].offset, refs[ex_i].size)) {
                         if (decoded) shell_free_pages(decoded);
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));

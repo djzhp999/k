@@ -73,6 +73,7 @@ class M2Tests(unittest.TestCase):
         cls.s_res = ROOT / "build/samples/sample_res.exe"
         cls.s_res32 = ROOT / "build/samples/sample_res_x86.exe"
         cls.s_cfg = ROOT / "build/samples/sample_cfg.exe"
+        cls.s_cfg32 = ROOT / "build/samples/sample_cfg_x86.exe"
 
     def _run64(self, exe):
         if not self.wine64:
@@ -125,6 +126,14 @@ class M2Tests(unittest.TestCase):
     def test_resources_x86(self):
         out = self.tmpdir / "res32.exe"
         packer.pack_file(self.s_res32, out, mode="m1b")
+        self.assertEqual(self._run32(out).returncode, 42)
+
+    def test_cfg_shell_load_config_x86(self):
+        out = self.tmpdir / "cfg32.exe"
+        packer.pack_file(self.s_cfg32, out, mode="m1b")
+        src_pe = parse_pe(self.s_cfg32.read_bytes())
+        out_pe = parse_pe(out.read_bytes())
+        self.assertNotEqual(out_pe.datadir(10), src_pe.datadir(10))
         self.assertEqual(self._run32(out).returncode, 42)
 
     def test_cfg_shell_load_config_runs(self):

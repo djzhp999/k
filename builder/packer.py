@@ -164,9 +164,7 @@ def _parse_tls(pe):
 
 
 def _parse_cfg(pe):
-    """Return a CFG shell-copy plan when LoadConfig enables Guard CF (x64)."""
-    if not pe.x64:
-        return None
+    """Return a CFG shell-copy plan when LoadConfig enables Guard CF."""
     lc_rva, lc_size = pe.datadir(10)
     if not lc_rva and not lc_size:
         return None
