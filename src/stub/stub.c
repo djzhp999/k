@@ -595,6 +595,41 @@ static int stub_self_hash_ok(const uint8_t *stub_base, uint32_t stub_size,
     return shell_ct_memcmp(digest, expected, 32) == 0;
 }
 
+static int stub_ensure_clr_config(void)
+{
+    typedef uint32_t (SHELL_STDCALL *gmn_t)(void *, uint16_t *, uint32_t);
+    typedef void *(SHELL_STDCALL *cf_t)(const uint16_t *, uint32_t, uint32_t,
+                                        void *, uint32_t, uint32_t, void *);
+    typedef int32_t (SHELL_STDCALL *wf_t)(void *, const void *, uint32_t, uint32_t *, void *);
+    typedef int32_t (SHELL_STDCALL *ch_t)(void *);
+    gmn_t gmn = (gmn_t)shell_resolve_module_export("kernel32.dll", "GetModuleFileNameW");
+    cf_t cf = (cf_t)shell_resolve_module_export("kernel32.dll", "CreateFileW");
+    wf_t wf = (wf_t)shell_resolve_module_export("kernel32.dll", "WriteFile");
+    ch_t ch = (ch_t)shell_resolve_module_export("kernel32.dll", "CloseHandle");
+    if (!gmn || !cf || !wf || !ch) return 0;
+    uint16_t path[1024];
+    uint32_t n = gmn((void *)0, path, 1024u);
+    if (n == 0 || n >= 1024u - 8u) return 0;
+    static const uint16_t ext[8] = {'.','c','o','n','f','i','g', 0};
+    for (uint32_t i = 0; i < 8u; i++) path[n + i] = ext[i];
+    void *h = cf(path, 0x80000000u, 7u, (void *)0, 3u, 0x80u, (void *)0);
+    if (h != (void *)(uintptr_t)-1) { ch(h); return 1; } /* existing config: keep it */
+    h = cf(path, 0x40000000u, 7u, (void *)0, 2u, 0x80u, (void *)0);
+    if (h == (void *)(uintptr_t)-1) return 0;
+    const char cfg[] =
+        "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
+        "<configuration>\n"
+        "  <startup>\n"
+        "    <supportedRuntime version=\"v4.0\" />\n"
+        "  </startup>\n"
+        "</configuration>\n";
+    uint32_t written = 0;
+    int ok = wf(h, cfg, (uint32_t)(sizeof(cfg) - 1u), &written, (void *)0) &&
+             written == (uint32_t)(sizeof(cfg) - 1u);
+    ch(h);
+    return ok;
+}
+
 static int stub_call_clr_exe(uint32_t original_oep, uint32_t original_size_image,
                              uint32_t original_size_headers)
 {
@@ -609,6 +644,7 @@ static int stub_call_clr_exe(uint32_t original_oep, uint32_t original_size_image
     memcpy(&clr_rva, p + dd, 4);
     memcpy(&clr_size, p + dd + 4, 4);
     if (!clr_rva && !clr_size) return 0;
+    if (!stub_ensure_clr_config()) return -1;
     uint32_t opt_off = (uint32_t)e_lfanew + 24u;
     {
         uint32_t oldp = 0;

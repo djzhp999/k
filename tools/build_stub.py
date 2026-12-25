@@ -29,6 +29,8 @@ EXTRA = os.environ.get("STUB_EXTRA_CFLAGS", "").split()
 if EXTRA:
     CFLAGS += EXTRA
 X86_OPT = os.environ.get("STUB_OPT_X86", "-Os")
+X64_OPT = os.environ.get("STUB_OPT_X64", "-Os")
+X64_CFLAGS = [X64_OPT] + [x for x in CFLAGS[1:] if x != os.environ.get("STUB_OPT", "-O2")]
 X86_CFLAGS = [X86_OPT] + [x for x in CFLAGS[1:] if x != os.environ.get("STUB_OPT", "-O2")]
 SOURCES = [
     ROOT / "src/stub/stub_entry.S",
@@ -86,7 +88,7 @@ def build_x64() -> int:
     objs = []
     for src in SOURCES:
         obj = objdir / (src.stem + ".o")
-        cmd = [str(CC), *CFLAGS, "-c", str(src), "-o", str(obj)]
+        cmd = [str(CC), *X64_CFLAGS, "-c", str(src), "-o", str(obj)]
         r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             sys.stderr.write(r.stdout + r.stderr)

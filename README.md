@@ -138,7 +138,7 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **71 项**，覆盖：
+当前共 **72 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
 - 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头、Overlay 篡改；
@@ -173,7 +173,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 ## 已知限制与安全边界
 
 1. 仅支持 x64 PE32+ 与 x86 PE32 EXE；不支持 DLL、ARM64。x86 M1b 非 CFG 目标支持 ASLR：Builder 在 Stub 尾部的空闲区生成外层重定位表，Stub 计算 hash 时按实际基址归约绝对项；真实高基址（0x7FFE0000 冲突）样本已验证。x86 CFG 目标、M0/M1a 仍固定首选 ImageBase。
-2. CLR/.NET EXE 支持：外层 CLR 目录清零，Stub 恢复区段/数据目录后调用 `mscoree!_CorExeMain`；**必须保留输出同名的 `exe.config`**，否则 CLR 无法选择运行时。Builder 若发现输入同名 `.config` 会复制，否则生成带 `supportedRuntime v4.0` 的配置；若输入配置存在但缺少 `supportedRuntime`，当前仍会原样复制，CLR 可能失败。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、线程级 TLS 由 Builder 拒绝。
+2. CLR/.NET EXE 支持：外层 CLR 目录清零，Stub 恢复区段/数据目录后调用 `mscoree!_CorExeMain`；**必须保留输出同名的 `exe.config`**，否则 CLR 无法选择运行时。Builder 若发现输入同名 `.config` 会复制，否则生成带 `supportedRuntime v4.0` 的配置；x64 Stub 还能在缺失 `.config` 时自动创建默认配置（x86 仍依赖 Builder 生成的文件）。若输入配置存在但缺少 `supportedRuntime`，当前仍会原样复制，CLR 可能失败。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、线程级 TLS 由 Builder 拒绝。
 3. 延迟导入支持：外层 DataDirectory[13] 被清零，Stub 恢复原目录后由目标自带延迟加载器解析（真实 lld-link 样本通过）。Bound Import 目录在外层清零，Stub 恢复后也会把 DataDirectory[11] 清零，旧绑定地址不被使用；有绑定的目标仍按普通导入解析。
 4. x86/x64 CFG 的真实 Windows 强制执行行为未在本环境验证；Wine 下样本通过。
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。

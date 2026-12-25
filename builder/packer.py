@@ -485,7 +485,7 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
                 '<?xml version="1.0" encoding="utf-8"?>\n'
                 '<configuration>\n'
                 '  <startup>\n'
-                '    <supportedRuntime version="v4.0" sku=".NETFramework,Version=v4.5" />\n'
+                '    <supportedRuntime version="v4.0" />\n'
                 '  </startup>\n'
                 '</configuration>\n', encoding="utf-8")
     report = dict(

@@ -71,6 +71,19 @@ class ClrTests(unittest.TestCase):
         self.assertEqual(r.returncode, 42, r.stdout + r.stderr)
         self.assertIn("hello-from-dotnet", r.stdout)
 
+    def test_clr_x64_autocreates_missing_config(self):
+        if not (self.wine64 and has_mono(self.prefix64)):
+            self.skipTest("Wine64/Wine Mono not available")
+        out = self.tmpdir / "clr64_autocfg.exe"
+        packer.pack_file(self.x64, out, mode="m1b")
+        cfg = Path(str(out) + ".config")
+        if cfg.exists():
+            cfg.unlink()
+        r = self._run64(out)
+        self.assertEqual(r.returncode, 42, r.stdout + r.stderr)
+        self.assertTrue(cfg.exists())
+        self.assertIn("supportedRuntime", cfg.read_text(encoding="utf-8"))
+
     def test_clr_x86_with_generated_config(self):
         if not (self.wine32 and has_mono(self.prefix32)):
             self.skipTest("Wine32/Wine Mono not available")

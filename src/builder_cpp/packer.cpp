@@ -1329,7 +1329,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
                     "<?xml version=\"1.0\" encoding=\"utf-8\"?>\n"
                     "<configuration>\n"
                     "  <startup>\n"
-                    "    <supportedRuntime version=\"v4.0\" sku=\".NETFramework,Version=v4.5\" />\n"
+                    "    <supportedRuntime version=\"v4.0\" />\n"
                     "  </startup>\n"
                     "</configuration>\n";
                 write_file(out_cfg, std::vector<uint8_t>(cfg, cfg + sizeof(cfg) - 1));
