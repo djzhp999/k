@@ -142,10 +142,7 @@ def check_m0_supported(pe: PEInfo) -> None:
         raise ValueError("bad SizeOfHeaders")
     if pe.section_alignment < pe.file_alignment or pe.file_alignment == 0:
         raise ValueError("bad alignment values")
-    # M0 deliberately rejects TLS/cert/debug-related file layout complications.
-    tls = pe.datadir(9)
-    if tls != (0, 0):
-        raise ValueError("E_TLS_UNSUPPORTED: TLS directory present")
+    # TLS is validated by the M1b packer; M0/M1a reject it there.
     cert = pe.datadir(4)
     if cert != (0, 0):
         raise ValueError("E_CERT_UNSUPPORTED: certificate table present (M0)")

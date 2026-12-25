@@ -33,7 +33,8 @@ def ensure_build():
     run([sys.executable, str(ROOT / "tools/build_stub.py")])
     samples = [ROOT / "build/samples" / n for n in
                ("sample_exit42.exe", "sample_winmm.exe", "sample_reloc.exe", "sample_pad.exe",
-                "sample_exit42_x86.exe", "sample_winmm_x86.exe", "sample_pad_x86.exe")]
+                "sample_exit42_x86.exe", "sample_winmm_x86.exe", "sample_pad_x86.exe",
+                "sample_eh.exe", "sample_tls.exe", "sample_tls_x86.exe")]
     if not all(p.exists() for p in samples):
         run([sys.executable, str(ROOT / "tools/build_sample.py")])
 

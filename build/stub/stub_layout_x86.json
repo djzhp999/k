@@ -9,9 +9,9 @@
   "sections": [
     {
       "name": ".text",
-      "vsize": 44018,
+      "vsize": 44674,
       "vaddr": 4096,
-      "rsize": 44032,
+      "rsize": 45056,
       "roff": 1024
     },
     {
@@ -19,31 +19,31 @@
       "vsize": 3896,
       "vaddr": 49152,
       "rsize": 4096,
-      "roff": 45056
+      "roff": 46080
     },
     {
       "name": ".buildid",
       "vsize": 53,
       "vaddr": 53248,
       "rsize": 512,
-      "roff": 49152
+      "roff": 50176
     },
     {
       "name": ".data",
       "vsize": 4,
       "vaddr": 57344,
       "rsize": 512,
-      "roff": 49664
+      "roff": 50688
     },
     {
       "name": ".reloc",
       "vsize": 328,
       "vaddr": 61440,
       "rsize": 512,
-      "roff": 50176
+      "roff": 51200
     }
   ],
-  "stub_exe_size": 53248,
+  "stub_exe_size": 54272,
   "link_image_base": 268435456,
   "meta_magic": 1296389185,
   "meta_ptr_rva": 57344,

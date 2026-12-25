@@ -37,6 +37,7 @@ static constexpr uint16_t T_SECTION_TABLE = 0x0004;
 static constexpr uint16_t T_IMAGE_SIZE = 0x0005;
 static constexpr uint16_t T_DATADIR_TABLE = 0x0006;
 static constexpr uint16_t T_IMPORT_META = 0x0007;
+static constexpr uint16_t T_TLS_META = 0x0008;
 static constexpr uint16_t T_EXCEPTION_META = 0x0009;
 static constexpr uint16_t T_RELOC_META = 0x000A;
 static constexpr uint16_t T_KDF_PARAMS = 0x000D;
@@ -254,7 +255,6 @@ static void check_m0_supported(const PEInfo& pe)
     if (pe.characteristics & 0x2000) throw PackError("E_DLL_UNSUPPORTED: M0 supports EXE only");
     if (pe.size_headers > pe.data.size() || pe.size_headers < pe.opt) throw PackError("bad SizeOfHeaders");
     if (pe.section_align < pe.file_align || pe.file_align == 0) throw PackError("bad alignment");
-    if (pe.dirs[9].first != 0 || pe.dirs[9].second != 0) throw PackError("E_TLS_UNSUPPORTED: TLS directory present");
     if (pe.dirs[4].first != 0 || pe.dirs[4].second != 0) throw PackError("E_CERT_UNSUPPORTED: certificate table present");
     if (rd32(pe.data, pe.coff + 8) != 0) throw PackError("E_SYMTAB_UNSUPPORTED: COFF symbol table present");
     uint64_t end = pe.size_headers;
@@ -515,7 +515,7 @@ struct M1aContext {
 
 static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
                                   const std::vector<uint8_t>& stub_hash, uint32_t stub_rva,
-                                  const M1aContext *m1a)
+                                  const M1aContext *m1a, const std::vector<uint8_t> *tls_meta)
 {
     std::vector<TlvIn> tlvs;
     auto add = [&](uint16_t t, std::vector<uint8_t> d) {
@@ -602,6 +602,7 @@ static std::vector<uint8_t> _pack(const PEInfo& pe, const Keys& keys,
     auto kek = hkdf(keys.rk, salt, "pek-wrap", kKeyVersion);
     auto wrapped = aes_key_wrap_256(kek, pek);
     add(T_WRAPPED_PEK, wrapped);
+    if (tls_meta && !tls_meta->empty()) add(T_TLS_META, *tls_meta);
 
     add(T_STUB_HASH, stub_hash);
     add(T_RT_MAC, std::vector<uint8_t>(32, 0));
@@ -844,12 +845,75 @@ static bool lzss_compress(const std::vector<uint8_t>& in, std::vector<uint8_t>& 
     return out.size() < n;
 }
 
+static std::vector<uint8_t> parse_tls(const PEInfo& pe)
+{
+    uint32_t rva = pe.dirs[9].first, size = pe.dirs[9].second;
+    if (!rva && !size) return {};
+    if (!rva || size < (pe.x64 ? 40u : 24u))
+        throw PackError("E_TLS_UNSUPPORTED: malformed TLS directory");
+    uint32_t raw = 0;
+    if (!rva_to_raw(pe, rva, raw))
+        throw PackError("E_TLS_UNSUPPORTED: TLS directory not in a section");
+    uint64_t start = 0, end = 0, callbacks = 0;
+    uint32_t zero_fill = 0;
+    if (pe.x64) {
+        start = rd64(pe.data, raw);
+        end = rd64(pe.data, raw + 8);
+        callbacks = rd64(pe.data, raw + 24);
+        zero_fill = rd32(pe.data, raw + 32);
+    } else {
+        start = rd32(pe.data, raw);
+        end = rd32(pe.data, raw + 4);
+        callbacks = rd32(pe.data, raw + 12);
+        zero_fill = rd32(pe.data, raw + 20);
+    }
+    if (end < start || end - start != 0 || zero_fill != 0)
+        throw PackError("E_TLS_UNSUPPORTED: TLS raw data or zero-fill is not supported");
+    std::vector<uint32_t> cbs;
+    if (callbacks) {
+        if (callbacks < pe.image_base) throw PackError("E_TLS_UNSUPPORTED: bad TLS callback address");
+        uint32_t cb_rva = (uint32_t)(callbacks - pe.image_base);
+        uint32_t cb_raw = 0;
+        if (!rva_to_raw(pe, cb_rva, cb_raw))
+            throw PackError("E_TLS_UNSUPPORTED: TLS callback array not in a section");
+        uint32_t step = pe.x64 ? 8u : 4u;
+        for (uint32_t i = 0; i < 1024; i++) {
+            size_t off = (size_t)cb_raw + (size_t)i * step;
+            if (off + step > pe.data.size())
+                throw PackError("E_TLS_UNSUPPORTED: TLS callback array truncated");
+            uint64_t va = pe.x64 ? rd64(pe.data, off) : (uint64_t)rd32(pe.data, off);
+            if (!va) break;
+            if (va < pe.image_base) throw PackError("E_TLS_UNSUPPORTED: bad TLS callback RVA");
+            uint64_t r = va - pe.image_base;
+            if (r == 0 || r > pe.size_image) throw PackError("E_TLS_UNSUPPORTED: TLS callback outside image");
+            cbs.push_back((uint32_t)r);
+        }
+        if (cbs.size() >= 1024) throw PackError("E_TLS_UNSUPPORTED: too many TLS callbacks");
+    }
+    std::vector<uint8_t> out;
+    add32(out, rva); add32(out, size); add32(out, (uint32_t)cbs.size()); add32(out, 0);
+    for (uint32_t r : cbs) add32(out, r);
+    return out;
+}
+
+static void strip_certificate(PEInfo& pe)
+{
+    uint32_t off = pe.dirs[4].first, size = pe.dirs[4].second;
+    if (!off && !size) return;
+    if (!size || (uint64_t)off + size > pe.data.size())
+        throw PackError("E_CERT_UNSUPPORTED: malformed certificate table");
+    uint64_t end = pe.size_headers;
+    for (const auto& s : pe.sections) if (s.rsize) end = std::max<uint64_t>(end, (uint64_t)s.roff + s.rsize);
+    if (off < end || (uint64_t)off + size != pe.data.size())
+        throw PackError("E_OVERLAY_UNSUPPORTED: certificate table is not the final file payload");
+    pe.data.resize(off);
+    pe.dirs[4] = {0, 0};
+    wr32(pe.data, pe.opt + pe.data_dir_offset + 4 * 8, 0);
+    wr32(pe.data, pe.opt + pe.data_dir_offset + 4 * 8 + 4, 0);
+}
+
 static void prepare_m1b(PEInfo& pe, M1aContext& out)
 {
-    if (pe.dirs[3].first != 0 || pe.dirs[3].second != 0)
-        throw PackError("E_M1_EXCEPTION_UNSUPPORTED: exception directory is not supported in M1b");
-    if (pe.dirs[10].first != 0 || pe.dirs[10].second != 0)
-        throw PackError("E_M1_LOADCFG_UNSUPPORTED: LoadConfig directory is not supported in M1b");
     if (pe.dirs[14].first != 0 || pe.dirs[14].second != 0)
         throw PackError("E_M1_CLR_UNSUPPORTED: CLR directory is not supported in M1b");
     std::vector<uint8_t> plain;
@@ -877,7 +941,7 @@ static void prepare_m1b(PEInfo& pe, M1aContext& out)
             std::fill(pe.data.begin() + sec.roff, pe.data.begin() + sec.roff + sec.rsize, 0);
     }
     // Remove Loader-facing tables; Stub restores the original header at the end.
-    for (int idx : {1, 3, 5, 11, 12}) {
+    for (int idx : {1, 3, 5, 9, 10, 11, 12}) {
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8, 0);
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8 + 4, 0);
     }
@@ -896,6 +960,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
     try {
         auto input = read_file(inputPath);
         PEInfo pe = parse_pe(std::move(input));
+        if (m1b) strip_certificate(pe);
         check_m0_supported(pe);
         for (const auto& s : pe.sections)
             if (s.name == ".shl") throw PackError("input already contains .shl");
@@ -906,6 +971,10 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8, 0);
             wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8 + 4, 0);
         }
+        std::vector<uint8_t> tls_meta;
+        if (m1b) tls_meta = parse_tls(pe);
+        else if (pe.dirs[9].first || pe.dirs[9].second)
+            throw PackError("E_TLS_UNSUPPORTED: TLS is only supported in M1b");
         Keys keys = load_keys(dataDir);
         M1aContext m1actx;
         if (m1a && m1b) throw PackError("choose one payload mode");
@@ -959,12 +1028,12 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         std::vector<uint8_t> sh(stub_hash, stub_hash + 32);
         std::vector<uint8_t> meta, shell;
         if (m1b) {
-            auto meta1 = _pack(pe, keys, sh, rva, &m1actx);
+            auto meta1 = _pack(pe, keys, sh, rva, &m1actx, &tls_meta);
             uint64_t blob_offset = align_up(0x10000u + meta1.size(), 16u);
             uint64_t blob_rva64 = (uint64_t)rva + blob_offset;
             if (blob_rva64 > 0xFFFFFFFFULL) throw PackError("E_M1b: blob RVA overflow");
             m1actx.payload.rva = (uint32_t)blob_rva64;
-            meta = _pack(pe, keys, sh, rva, &m1actx);
+            meta = _pack(pe, keys, sh, rva, &m1actx, &tls_meta);
             if (meta.size() != meta1.size()) throw PackError("E_M1b: metadata size changed");
             shell.reserve((size_t)blob_offset + m1actx.blob.size());
             shell.insert(shell.end(), stub.begin(), stub.end());
@@ -973,7 +1042,7 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             shell.resize((size_t)blob_offset, 0);
             shell.insert(shell.end(), m1actx.blob.begin(), m1actx.blob.end());
         } else {
-            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr));
+            meta = _pack(pe, keys, sh, rva, (m1a ? &m1actx : nullptr), nullptr);
             shell.reserve(stub.size() + meta.size());
             shell.insert(shell.end(), stub.begin(), stub.end());
             shell.insert(shell.end(), meta.begin(), meta.end());

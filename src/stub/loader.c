@@ -34,6 +34,44 @@ static uint64_t loader_image_base(void)
     return (uint64_t)base;
 }
 
+int shell_register_exceptions(const uint8_t *exception_meta, uint32_t size)
+{
+    if (!exception_meta || size < 16u) return 0;
+    uint32_t pdata_rva = r32(exception_meta + 0);
+    uint32_t pdata_size = r32(exception_meta + 4);
+    if (!pdata_size) return 1;
+    if (!pdata_rva || (pdata_size % 12u) != 0) return 0;
+#if SHELL_ARCH_X64
+    uint64_t base = loader_image_base();
+    if (!base) return 0;
+    typedef uint8_t (SHELL_STDCALL *add_fn_t)(void *, uint32_t, uint64_t);
+    void *fnp = shell_resolve_module_export("ntdll.dll", "RtlAddFunctionTable");
+    if (!fnp) return 0;
+    return ((add_fn_t)fnp)((void *)(uintptr_t)(base + pdata_rva), pdata_size / 12u, base) ? 1 : 0;
+#else
+    return 1;
+#endif
+}
+
+int shell_call_tls_callbacks(const uint8_t *tls_meta, uint32_t size)
+{
+    if (!tls_meta || size < 16u) return 0;
+    uint32_t count = r32(tls_meta + 8);
+    uint32_t flags = r32(tls_meta + 12);
+    if (flags != 0u) return 0;
+    if ((uint64_t)count * 4u > (uint64_t)(size - 16u)) return 0;
+    uint64_t base = loader_image_base();
+    if (!base) return 0;
+    for (uint32_t i = 0; i < count; i++) {
+        uint32_t rva = r32(tls_meta + 16u + i * 4u);
+        if (!rva) return 0;
+        typedef void (SHELL_STDCALL *tls_cb_t)(void *, uint32_t, void *);
+        tls_cb_t cb = (tls_cb_t)(uintptr_t)(base + rva);
+        cb((void *)(uintptr_t)base, 1u, (void *)0);
+    }
+    return 1;
+}
+
 static int apply_relocations(uint64_t base, const uint8_t *reloc_meta)
 {
     uint32_t reloc_rva = r32(reloc_meta + 0);
@@ -197,6 +235,7 @@ int shell_restore_full_payload(uint8_t *payload, uint32_t payload_size,
         uint32_t old_dd = 0;
         if (shell_protect_memory((void *)(uintptr_t)dd_addr, 128, 0x04u, &old_dd) != 0) goto fail;
         memcpy((void *)(uintptr_t)dd_addr, datadir_table, 128);
+        memset((void *)(uintptr_t)(dd_addr + 9u * 8u), 0, 8); /* TLS stays 0 */
         shell_protect_memory((void *)(uintptr_t)dd_addr, 128, old_dd, NULL);
     }
     for (int i = (int)count - 1; i >= 0; i--) {

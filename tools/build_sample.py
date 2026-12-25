@@ -5,17 +5,22 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+import struct
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 DEFAULT_TOOLCHAIN = ROOT.parent / ".local/tools/llvm-mingw/llvm-mingw-20261215-ucrt-ubuntu-22.04-x86_64/bin"
 TOOLCHAIN = Path(os.environ.get("LLVM_MINGW_BIN", str(DEFAULT_TOOLCHAIN)))
 CC64 = TOOLCHAIN / "x86_64-w64-mingw32-clang"
 CC32 = TOOLCHAIN / "i686-w64-mingw32-clang"
 
 
-def compile_one(outdir: Path, cc: Path, outname: str, srcname: str, libs: list[str]) -> None:
+def compile_one(outdir: Path, cc: Path, outname: str, srcname: str, libs: list[str],
+                no_unwind: bool = True) -> None:
+    unwind = ["-fno-unwind-tables", "-fno-asynchronous-unwind-tables"] if no_unwind else []
     cmd = [
-        str(cc), "-O2", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        str(cc), "-O2", *unwind,
         "-nostdlib", "-s", "-Wl,--entry=mainCRTStartup", "-Wl,--subsystem,console",
         "-Wl,--no-insert-timestamp", "-o", str(outdir / outname),
         str(ROOT / "samples" / srcname), *libs,
@@ -25,6 +30,56 @@ def compile_one(outdir: Path, cc: Path, outname: str, srcname: str, libs: list[s
         sys.stderr.write(r.stdout + r.stderr)
         raise SystemExit(1)
     print(f"sample: {outdir / outname}")
+
+
+def build_tls_sample(outdir: Path, cc: Path, outname: str) -> None:
+    from builder.pe import parse_pe
+    map_path = outdir / (outname + ".map")
+    src = ROOT / "samples/sample_tls.c"
+    cmd = [
+        str(cc), "-O2", "-fno-unwind-tables", "-fno-asynchronous-unwind-tables",
+        "-nostdlib", "-s", "-Wl,--entry=mainCRTStartup", "-Wl,--subsystem,console",
+        "-Wl,--no-insert-timestamp", "-Wl,-Map=" + str(map_path),
+        "-o", str(outdir / outname), str(src), "-lkernel32",
+    ]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    tls_cb = None
+    for line in map_path.read_text(errors="replace").splitlines():
+        parts = line.split()
+        if len(parts) >= 4 and "tls_cb" in parts[-1]:
+            try:
+                tls_cb = int(parts[0], 16)
+            except ValueError:
+                pass
+    if tls_cb is None:
+        raise SystemExit("tls_cb symbol not found in map")
+    data = bytearray((outdir / outname).read_bytes())
+    pe = parse_pe(bytes(data))
+    rdata = next(s for s in pe.sections if s.name == ".rdata")
+    dir_size = 40 if pe.x64 else 24
+    step = 8 if pe.x64 else 4
+    rdir_rva = (rdata.virtual_address + rdata.virtual_size + 15) // 16 * 16
+    cb_rva = (rdir_rva + dir_size + 15) // 16 * 16
+    new_vsize = cb_rva + step * 2 - rdata.virtual_address
+    if new_vsize > rdata.raw_size:
+        raise SystemExit("not enough .rdata slack for TLS fixture")
+    for i, sec in enumerate(pe.sections):
+        if sec.name == ".rdata":
+            struct.pack_into("<I", data, pe.section_table_offset + i * 40 + 8, new_vsize)
+    doff = rdata.raw_offset + (rdir_rva - rdata.virtual_address)
+    coff = rdata.raw_offset + (cb_rva - rdata.virtual_address)
+    if pe.x64:
+        struct.pack_into("<QQQQII", data, doff, 0, 0, 0, pe.image_base + cb_rva, 0, 0)
+        struct.pack_into("<QQ", data, coff, pe.image_base + tls_cb, 0)
+    else:
+        struct.pack_into("<IIIIII", data, doff, 0, 0, 0, pe.image_base + cb_rva, 0, 0)
+        struct.pack_into("<II", data, coff, pe.image_base + tls_cb, 0)
+    struct.pack_into("<II", data, pe.data_dir_offset + 9 * 8, rdir_rva, dir_size)
+    (outdir / outname).write_bytes(data)
+    print(f"sample TLS: {outdir / outname}")
 
 
 def main() -> int:
@@ -38,6 +93,7 @@ def main() -> int:
     ]
     for outname, srcname, libs in targets:
         compile_one(outdir, CC64, outname, srcname, libs)
+    compile_one(outdir, CC64, "sample_eh.exe", "sample_eh.c", ["-lkernel32"], no_unwind=False)
     x86_targets = [
         ("sample_exit42_x86.exe", "sample_exit42.c", ["-lkernel32"]),
         ("sample_winmm_x86.exe", "sample_winmm.c", ["-lwinmm", "-lkernel32"]),
@@ -46,6 +102,8 @@ def main() -> int:
     ]
     for outname, srcname, libs in x86_targets:
         compile_one(outdir, CC32, outname, srcname, libs)
+    build_tls_sample(outdir, CC64, "sample_tls.exe")
+    build_tls_sample(outdir, CC32, "sample_tls_x86.exe")
     return 0
 
 

@@ -1,0 +1,144 @@
+"""M2a tests: exception dir, TLS callbacks, certificate stripping, LoadConfig allowance."""
+from __future__ import annotations
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from builder.pe import parse_pe  # noqa: E402
+from builder import metadata as md  # noqa: E402
+from builder import packer  # noqa: E402
+
+
+def run(cmd, **kwargs):
+    return subprocess.run(cmd, capture_output=True, text=True, timeout=240, **kwargs)
+
+
+def find_wine64():
+    for name in ("WINE64", "WINE"):
+        v = os.environ.get(name)
+        if v and Path(v).exists():
+            return v
+    c = Path.home() / ".local/tools/wine9/wine-9.0-amd64/bin/wine64"
+    return str(c) if c.exists() else None
+
+
+def find_wine32():
+    v = os.environ.get("WINE32")
+    if v and Path(v).exists():
+        return v
+    c = Path.home() / ".local/tools/wine9/wine-9.0-amd64/bin/wine32-local"
+    return str(c) if c.exists() else None
+
+
+def wine32_env():
+    env = dict(os.environ)
+    lib = Path(os.environ.get("WINE32_LIBS", str(Path.home() / ".local/lib32/lib/i386-linux-gnu")))
+    if lib.exists():
+        old = env.get("LD_LIBRARY_PATH")
+        env["LD_LIBRARY_PATH"] = str(lib) + ((":" + old) if old else "")
+    env.setdefault("WINEDLLPATH", str(Path.home() / ".local/tools/wine9/wine-9.0-amd64/lib/wine"))
+    env.setdefault("WINEPREFIX", str(Path.home() / ".wine9-32"))
+    env["WINEARCH"] = "win32"
+    env.setdefault("WINEDEBUG", "-all")
+    env.setdefault("WINEDLLOVERRIDES", "winedbg.exe=d")
+    return env
+
+
+class M2Tests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        for script in ("gen_keys.py", "build_stub.py", "build_sample.py", "build_cpp.py"):
+            if script == "gen_keys.py" and (ROOT / "keys/release_priv.bin").exists():
+                continue
+            r = run([sys.executable, str(ROOT / "tools" / script)])
+            if r.returncode:
+                raise RuntimeError(script + "\n" + r.stdout + r.stderr)
+        cls.wine64 = find_wine64()
+        cls.wine32 = find_wine32()
+        cls.env32 = wine32_env()
+        cls.tmp = tempfile.TemporaryDirectory(prefix="shell-m2-")
+        cls.tmpdir = Path(cls.tmp.name)
+        cls.s_exit = ROOT / "build/samples/sample_exit42.exe"
+        cls.s_eh = ROOT / "build/samples/sample_eh.exe"
+        cls.s_tls = ROOT / "build/samples/sample_tls.exe"
+        cls.s_tls32 = ROOT / "build/samples/sample_tls_x86.exe"
+
+    def _run64(self, exe):
+        if not self.wine64:
+            self.skipTest("Wine64 not available")
+        return subprocess.run([self.wine64, str(exe)], env=dict(
+            os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="winedbg.exe=d",
+            WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9")),
+            capture_output=True, text=True, timeout=120)
+
+    def _run32(self, exe):
+        if not self.wine32:
+            self.skipTest("32-bit Wine wrapper not available")
+        return subprocess.run([self.wine32, str(exe)], env=self.env32,
+                              capture_output=True, text=True, timeout=120)
+
+    def test_exception_directory_m1b(self):
+        out = self.tmpdir / "eh.exe"
+        packer.pack_file(self.s_eh, out, mode="m1b")
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_tls_callbacks_x64(self):
+        out = self.tmpdir / "tls64.exe"
+        packer.pack_file(self.s_tls, out, mode="m1b")
+        self.assertEqual(self._run64(out).returncode, 43)
+
+    def test_tls_callbacks_x86(self):
+        out = self.tmpdir / "tls32.exe"
+        packer.pack_file(self.s_tls32, out, mode="m1b")
+        self.assertEqual(self._run32(out).returncode, 43)
+
+    def test_certificate_table_is_stripped(self):
+        orig = self.s_exit.read_bytes()
+        pe = parse_pe(orig)
+        cert = bytes((i * 7) & 0xFF for i in range(256))
+        b = bytearray(orig) + cert
+        struct.pack_into("<II", b, pe.data_dir_offset + 4 * 8, len(orig), len(cert))
+        signed = self.tmpdir / "signed.exe"
+        signed.write_bytes(b)
+        out = self.tmpdir / "signed_m1b.exe"
+        packer.pack_file(signed, out, mode="m1b")
+        out_pe = parse_pe(out.read_bytes())
+        self.assertEqual(out_pe.datadir(4), (0, 0))
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_loadconfig_directory_is_allowed(self):
+        # A synthetic directory value is enough: the builder must zero it for
+        # the Loader and restore the original header after payload restore.
+        orig = self.s_exit.read_bytes()
+        pe = parse_pe(orig)
+        b = bytearray(orig)
+        struct.pack_into("<II", b, pe.data_dir_offset + 10 * 8, 0x2000, 0x40)
+        src = self.tmpdir / "loadcfg.exe"
+        src.write_bytes(b)
+        out = self.tmpdir / "loadcfg_m1b.exe"
+        packer.pack_file(src, out, mode="m1b")
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_cpp_tls_and_exception(self):
+        if not self.wine64:
+            self.skipTest("Wine64 not available")
+        env = dict(os.environ, WINEDEBUG="-all", WINEDLLOVERRIDES="winedbg.exe=d",
+                   WINEARCH="win64", WINEPREFIX=str(Path.home() / ".wine9"))
+        for src, want in ((self.s_eh, 42), (self.s_tls, 43)):
+            out = self.tmpdir / ("cpp_" + src.stem + ".exe")
+            r = run([self.wine64, str(ROOT / "dist/shellpack.exe"), str(src), str(out), "--m1b"], env=env)
+            self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+            rr = self._run64(out)
+            self.assertEqual(rr.returncode, want, rr.stderr[-400:])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -107,12 +107,82 @@ def _prepare_m1a(pe, keys):
     return pe, payload, pek, salt
 
 
+def _rva_to_raw(pe, rva):
+    for sec in pe.sections:
+        span = max(sec.virtual_size, sec.raw_size)
+        if sec.raw_size and sec.virtual_address <= rva < sec.virtual_address + span:
+            return sec.raw_offset + (rva - sec.virtual_address)
+    return None
+
+
+def _parse_tls(pe):
+    rva, size = pe.datadir(9)
+    if not rva and not size:
+        return None
+    if not rva or size < (40 if pe.x64 else 24):
+        raise ValueError("E_TLS_UNSUPPORTED: malformed TLS directory")
+    off = _rva_to_raw(pe, rva)
+    if off is None:
+        raise ValueError("E_TLS_UNSUPPORTED: TLS directory not in a section")
+    data = pe.data
+    if pe.x64:
+        start, end, index, callbacks, zero_fill, _chars = struct.unpack_from("<QQQQII", data, off)
+        step = 8
+    else:
+        start, end, index, callbacks, zero_fill, _chars = struct.unpack_from("<IIIIII", data, off)
+        step = 4
+    if end < start or end - start != 0 or zero_fill != 0:
+        raise ValueError("E_TLS_UNSUPPORTED: TLS raw data or zero-fill is not supported")
+    callback_rvas = []
+    if callbacks:
+        if callbacks < pe.image_base:
+            raise ValueError("E_TLS_UNSUPPORTED: bad TLS callback address")
+        cb_rva = callbacks - pe.image_base
+        cb_off = _rva_to_raw(pe, cb_rva)
+        if cb_off is None:
+            raise ValueError("E_TLS_UNSUPPORTED: TLS callback array not in a section")
+        for i in range(1024):
+            p = cb_off + i * step
+            if p + step > len(data):
+                raise ValueError("E_TLS_UNSUPPORTED: TLS callback array truncated")
+            va = struct.unpack_from("<Q" if pe.x64 else "<I", data, p)[0]
+            if va == 0:
+                break
+            if va < pe.image_base:
+                raise ValueError("E_TLS_UNSUPPORTED: bad TLS callback RVA")
+            r = va - pe.image_base
+            if r == 0 or r > pe.size_of_image:
+                raise ValueError("E_TLS_UNSUPPORTED: TLS callback outside image")
+            callback_rvas.append(r)
+        else:
+            raise ValueError("E_TLS_UNSUPPORTED: too many TLS callbacks")
+    meta = struct.pack("<IIII", rva, size, len(callback_rvas), 0)
+    meta += b"".join(struct.pack("<I", r) for r in callback_rvas)
+    return meta
+
+
+def _strip_certificate(pe):
+    off, size = pe.datadir(4)
+    if not off and not size:
+        return pe
+    if size == 0 or off + size > len(pe.data):
+        raise ValueError("E_CERT_UNSUPPORTED: malformed certificate table")
+    end = pe.size_of_headers
+    for s in pe.sections:
+        if s.raw_size:
+            end = max(end, s.raw_offset + s.raw_size)
+    if off < end or off + size != len(pe.data):
+        raise ValueError("E_OVERLAY_UNSUPPORTED: certificate table is not the final file payload")
+    pe.data = pe.data[:off]
+    pe.data_dirs[4] = (0, 0)
+    d = bytearray(pe.data)
+    struct.pack_into("<II", d, pe.data_dir_offset + 4 * 8, 0, 0)
+    pe.data = d
+    return pe
+
+
 def _prepare_m1b(pe, keys):
-    """Full-section protection: loyalty to the field layout, no exceptions yet."""
-    if pe.datadir(3) != (0, 0):
-        raise ValueError("E_M1_EXCEPTION_UNSUPPORTED: exception directory is not supported in M1b")
-    if pe.datadir(10) != (0, 0):
-        raise ValueError("E_M1_LOADCFG_UNSUPPORTED: LoadConfig directory is not supported in M1b")
+    """Full-section protection. Exception/LoadConfig support is M2; cert is stripped."""
     if pe.datadir(14) != (0, 0):
         raise ValueError("E_M1_CLR_UNSUPPORTED: CLR directory is not supported in M1b")
     data = bytearray(pe.data)
@@ -142,7 +212,7 @@ def _prepare_m1b(pe, keys):
         if sec.raw_size:
             data[sec.raw_offset:sec.raw_offset + sec.raw_size] = b"\x00" * sec.raw_size
     # Remove loader-facing tables; Stub restores the original header after payload restore.
-    for idx in (1, 3, 5, 11, 12):
+    for idx in (1, 3, 5, 9, 10, 11, 12):
         struct.pack_into("<II", data, pe.data_dir_offset + idx * 8, 0, 0)
     pe.data = data
     payload = dict(rva=1, size=len(ct), cipher=1, nonce=nonce, tag=tag, reserved=reserved)
@@ -152,7 +222,14 @@ def _prepare_m1b(pe, keys):
 def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode: str = "m0") -> dict:
     data = in_path.read_bytes()
     pe = parse_pe(data)
+    if mode == "m1b":
+        pe = _strip_certificate(pe)
     check_m0_supported(pe)
+    tls_meta = None
+    if mode == "m1b":
+        tls_meta = _parse_tls(pe)
+    elif pe.datadir(9) != (0, 0):
+        raise ValueError("E_TLS_UNSUPPORTED: TLS is only supported in M1b")
     if not pe.x64:
         # The x86 Stub is relocated by the Builder to the input's preferred
         # ImageBase and is not Loader-relocatable. Force the preferred base.
@@ -191,13 +268,15 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         # metadata in the shell section. The second pass signs the final fields.
         meta1 = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                   payload_override=payload_override,
-                                  pek_override=pek_override, salt_override=salt_override)
+                                  pek_override=pek_override, salt_override=salt_override,
+                                  tls_meta=tls_meta)
         blob_offset = ((0x10000 + len(meta1) + 15) // 16) * 16
         payload_override = dict(payload_override)
         payload_override["rva"] = rva + blob_offset
         meta = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                  payload_override=payload_override,
-                                 pek_override=pek_override, salt_override=salt_override)
+                                 pek_override=pek_override, salt_override=salt_override,
+                                 tls_meta=tls_meta)
         if len(meta) != len(meta1):
             raise ValueError("E_M1b: metadata size changed between passes")
     elif mode != "m0":
@@ -206,7 +285,7 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
         meta = md.build_metadata(pe, layout, stub_hash, rva, keys=keys,
                                  payload_override=payload_override,
                                  pek_override=pek_override,
-                                 salt_override=salt_override)
+                                 salt_override=salt_override, tls_meta=tls_meta)
     check = md.verify_metadata_for_test(meta, keys=keys)
     if check["stub_rva"] != rva or check["stub_hash"] != stub_hash:
         raise ValueError("metadata/stub consistency check failed")

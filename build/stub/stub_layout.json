@@ -5,29 +5,29 @@
   "metadata_delta": 61440,
   "tail_jump_rva": 4140,
   "stub_entry_code_off": 4096,
-  "size_of_image": 57344,
+  "size_of_image": 61440,
   "sections": [
     {
       "name": ".text",
-      "vsize": 44220,
+      "vsize": 45084,
       "vaddr": 4096,
-      "rsize": 44544,
+      "rsize": 45568,
       "roff": 1024
     },
     {
       "name": ".rdata",
-      "vsize": 3328,
-      "vaddr": 49152,
+      "vsize": 3344,
+      "vaddr": 53248,
       "rsize": 3584,
-      "roff": 45568
+      "roff": 46592
     },
     {
       "name": ".buildid",
       "vsize": 53,
-      "vaddr": 53248,
+      "vaddr": 57344,
       "rsize": 512,
-      "roff": 49152
+      "roff": 50176
     }
   ],
-  "stub_exe_size": 52224
+  "stub_exe_size": 53248
 }

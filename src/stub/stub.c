@@ -580,7 +580,9 @@ static int verify_metadata(const uint8_t *meta)
                     int imp_i = find_tlv(refs, count, TLV_IMPORT_META);
                     int rel_i = find_tlv(refs, count, TLV_RELOC_META);
                     int dd_i = find_tlv(refs, count, TLV_DATADIR_TABLE);
-                    if (sec_i < 0 || imp_i < 0 || rel_i < 0 || dd_i < 0) {
+                    int ex_i = find_tlv(refs, count, TLV_EXCEPTION_META);
+                    int tls_i = find_tlv(refs, count, TLV_TLS_META);
+                    if (sec_i < 0 || imp_i < 0 || rel_i < 0 || dd_i < 0 || ex_i < 0) {
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
                     }
@@ -612,6 +614,18 @@ static int verify_metadata(const uint8_t *meta)
                         if (decoded) shell_free_pages(decoded);
                         shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                         return __LINE__;
+                    }
+                    if (!shell_register_exceptions(meta + refs[ex_i].offset, refs[ex_i].size)) {
+                        if (decoded) shell_free_pages(decoded);
+                        shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                        return __LINE__;
+                    }
+                    if (tls_i >= 0) {
+                        if (!shell_call_tls_callbacks(meta + refs[tls_i].offset, refs[tls_i].size)) {
+                            if (decoded) shell_free_pages(decoded);
+                            shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
+                            return __LINE__;
+                        }
                     }
                     if (decoded) shell_free_pages(decoded);
                 } else {

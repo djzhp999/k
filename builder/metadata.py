@@ -136,7 +136,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
                    keys=None, deterministic_salt: bytes | None = None,
                    payload_override: dict | None = None,
                    pek_override: bytes | None = None,
-                   salt_override: bytes | None = None) -> bytes:
+                   salt_override: bytes | None = None,
+                   tls_meta: bytes | None = None) -> bytes:
     keys = keys or load_keys()
     stub_entry_offset = int(layout["entry_offset"])
     metadata_offset = int(layout["metadata_offset"])
@@ -224,6 +225,8 @@ def build_metadata(pe: PEInfo, layout: dict, stub_hash: bytes, stub_rva: int,
         (TLV_SIGNATURE, b"\x00" * 64),
         (TLV_WRAPPED_PEK, wrapped_pek),
     ]
+    if tls_meta is not None:
+        items.append((TLV_TLS_META, bytes(tls_meta)))
     data, metadata_size, offsets = _pack_tlvs(items)
     count = len(items)
     header = struct.pack(
