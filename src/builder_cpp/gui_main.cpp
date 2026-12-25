@@ -198,7 +198,7 @@ void do_pack(HWND hwnd)
         L"Stub 哈希：" + rep.stub_hash_hex.substr(0, 16) + L"...\n\n" +
         (m1b ? L"模式：M1b（AES-256-GCM 完整载荷；Stub 还原 IAT/重定位）"
              : (m1a ? L"模式：M1a（AES-256-GCM 加密 OEP 段）" : L"模式：M0 明文基线")) +
-        std::wstring(L"\n\n提示：M1b 目前不含异常/TLS；仍属开发阶段。");
+        std::wstring(L"\n\n提示：M1b 当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay；仍属开发阶段。");
     set_status(L"成功：" + out, kOk);
     MessageBoxW(hwnd, summary.c_str(), L"加壳完成", MB_ICONINFORMATION | MB_OK);
 }
@@ -230,16 +230,16 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
         g_group2 = CreateWindowExW(0, L"BUTTON", L"保护模式", WS_CHILD | WS_VISIBLE | BS_GROUPBOX,
                                    20, 240, 644, 96, hwnd, nullptr, g_inst, nullptr);
         set_font(g_group2, g_bold);
-        struct { int id; const wchar_t *label; int x; } modes[] = {
-            {IDC_RADIO_M0, L"M0 明文", 40},
-            {IDC_RADIO_M1A, L"M1a 加密 OEP 段", 150},
-            {IDC_RADIO_M1B, L"M1b 完整加密（推荐）", 302},
+        struct { int id; const wchar_t *label; int x; int w; } modes[] = {
+            {IDC_RADIO_M0, L"M0 明文", 40, 80},
+            {IDC_RADIO_M1A, L"M1a 加密 OEP 段", 128, 200},
+            {IDC_RADIO_M1B, L"M1b 完整加密（推荐）", 336, 300},
         };
         for (auto &m : modes) {
             HWND rb = CreateWindowExW(0, L"BUTTON", m.label,
                                       WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTORADIOBUTTON |
                                       (m.id == IDC_RADIO_M0 ? WS_GROUP : 0),
-                                      m.x, 268, 210, 22, hwnd, (HMENU)(INT_PTR)m.id, g_inst, nullptr);
+                                      m.x, 266, m.w, 24, hwnd, (HMENU)(INT_PTR)m.id, g_inst, nullptr);
             set_font(rb, g_font);
         }
         CheckRadioButton(hwnd, IDC_RADIO_M0, IDC_RADIO_M1B, IDC_RADIO_M1B);
@@ -253,13 +253,15 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam)
                                     20, 348, 152, 44, hwnd, (HMENU)(INT_PTR)IDC_BTN_PACK,
                                     g_inst, nullptr);
         set_font(pack, g_button);
-        g_status = CreateWindowExW(0, L"STATIC", L"就绪", WS_CHILD | WS_VISIBLE | SS_LEFT,
-                                   188, 360, 470, 24, hwnd, (HMENU)(INT_PTR)IDC_STATIC_STATUS,
+        g_status = CreateWindowExW(0, L"STATIC", L"就绪", WS_CHILD | WS_VISIBLE |
+                                   SS_LEFT | SS_NOPREFIX,
+                                   188, 350, 470, 38, hwnd, (HMENU)(INT_PTR)IDC_STATIC_STATUS,
                                    g_inst, nullptr);
         set_font(g_status, g_font);
         g_footer = make_label(hwnd, 204,
-                              L"开发版：请使用 M1b 做加密测试；不支持 Exception/LoadConfig/CLR/TLS；请勿用于生产发布。",
-                              20, 402, 650, 18, g_small);
+                              L"开发版：请使用 M1b 做加密测试；当前支持异常 / TLS / CFG / 资源 / 证书 / Overlay。\n"
+                              L"请勿用于生产发布；仍为开发原型。",
+                              20, 394, 650, 34, g_small);
         (void)g_footer;
 
         SetFocus(g_in);
@@ -394,7 +396,7 @@ int WINAPI WinMain(HINSTANCE inst, HINSTANCE, LPSTR, int show)
     if (!RegisterClassW(&wc)) return 1;
     HWND hwnd = CreateWindowExW(WS_EX_COMPOSITED, wc.lpszClassName, L"ShellPack 加壳工具",
                                 WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX,
-                                CW_USEDEFAULT, CW_USEDEFAULT, 700, 470,
+                                CW_USEDEFAULT, CW_USEDEFAULT, 700, 490,
                                 nullptr, nullptr, inst, nullptr);
     if (!hwnd) return 1;
     ShowWindow(hwnd, show);
