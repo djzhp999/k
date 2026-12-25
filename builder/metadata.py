@@ -111,11 +111,16 @@ def load_keys(keys_dir: Path | None = None):
 
 
 POLICY_CHECKS_DEFAULT = 0x3
+POLICY_RESPONSE_DEFAULT = 0x2
 
 
-def make_policy_body(checks: int = POLICY_CHECKS_DEFAULT) -> bytes:
-    # Policy body TLV: type 0x0001 (checks), length 4, u32 flags.
-    return struct.pack("<HHI", 0x0001, 4, checks & 0xFFFFFFFF)
+def make_policy_body(checks: int = POLICY_CHECKS_DEFAULT,
+                     response: int = POLICY_RESPONSE_DEFAULT,
+                     privacy: int = 0) -> bytes:
+    # Checks (u32), response map (u32), privacy flags (u16).
+    return (struct.pack("<HHI", 0x0001, 4, checks & 0xFFFFFFFF) +
+            struct.pack("<HHI", 0x0002, 4, response & 0xFFFFFFFF) +
+            struct.pack("<HHH", 0x0003, 2, privacy & 0xFFFF))
 
 
 def make_policy_blob(policy_key: Ed25519PrivateKey, policy_version: int,

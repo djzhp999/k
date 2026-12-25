@@ -8,7 +8,7 @@
 - M0 是明文基线，仅供链路验证；请使用 M1b（--m1b）做正式功能验证。
 - 目前仅支持 x64 PE32+ 与 x86 PE32 EXE；DLL、TLS raw data、CLR、COFF 符号表会被拒绝。
 - M1b 支持 exception 目录、TLS 进程启动回调（无 raw data）、LoadConfig 目标；x64/x86 CFG 使用壳内 LoadConfig 副本；延迟/Bound 导入重建尚未支持。
-- M3a 支持策略公钥轮换窗口与受控失败；M3b 增加策略 checks body、PEB/NtGlobalFlag 基础反调试和 RiskVector 生成。
+- M3a/M3c 支持策略公钥轮换窗口、受控失败、策略 checks/response/privacy/whitelist body、PEB/NtGlobalFlag 基础反调试和 RiskVector 生成。
 - 签名目标会剥离证书表，输出文件不再带 Authenticode 签名；非证书 Overlay 会保留在壳区段之后。
 - x86 构建强制使用输入镜像的首选 ImageBase，不支持 ASLR/换基址加载。
 - data/ 内是开发私钥，仅供本地构建/测试；不要用于生产分发。

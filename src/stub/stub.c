@@ -385,7 +385,8 @@ static uintptr_t stub_peb_ptr(void)
     return peb;
 }
 
-static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp, uint32_t checks)
+static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp,
+                           uint32_t checks, uint32_t response, uint32_t whitelist)
 {
     uintptr_t peb = stub_peb_ptr();
     if (!peb) return 0;
@@ -394,12 +395,12 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp, uint32_t c
     uint32_t ntg = 0;
     memcpy(&being, (const void *)(peb + 2u), 1);
     memcpy(&ntg, (const void *)(peb + (SHELL_ARCH_X64 ? 0xBCu : 0x68u)), 4);
-    if ((checks & 1u) && being) flags |= 1u;
-    if ((checks & 2u) && (ntg & 0x70u)) flags |= 2u;
+    if ((checks & 1u) && !(whitelist & 1u) && being) flags |= 1u;
+    if ((checks & 2u) && !(whitelist & 2u) && (ntg & 0x70u)) flags |= 2u;
     uint8_t risk[76];
     memset(risk, 0, sizeof(risk));
     risk[0] = 1; risk[2] = 1; /* version=1, seq=1 */
-    risk[4] = flags ? 3u : 0u;
+    risk[4] = (flags & 1u) ? 3u : ((flags & 2u) ? 2u : 0u);
     risk[8] = (uint8_t)(flags & 0xFFu);
     risk[9] = (uint8_t)((flags >> 8) & 0xFFu);
     risk[10] = (uint8_t)((flags >> 16) & 0xFFu);
@@ -410,7 +411,9 @@ static int stub_risk_check(const uint8_t *rk, const KdfParamsTlv *kp, uint32_t c
     shell_hmac_sha256(rvk, 32, risk, 44, risk + 44);
     shell_wipe(info, sizeof(info));
     shell_wipe(rvk, sizeof(rvk));
-    return (flags & 1u || flags & 2u) ? 0 : 1;
+    if (flags & 1u) return 0;              /* severity 3 is always fatal */
+    if ((flags & 2u) && (response & 1u)) return 0; /* optional severity-2 fail */
+    return 1;
 }
 
 static int verify_metadata(const uint8_t *meta)
@@ -426,7 +429,7 @@ static int verify_metadata(const uint8_t *meta)
     const PayloadTlv *pl;
     const uint8_t *pold;
     uint8_t content_hash[32];
-    uint32_t policy_checks = 0;
+    uint32_t policy_checks = 0, policy_response = 2, policy_privacy = 0, policy_whitelist = 0;
 
     if (!stub_meta_fits(meta, 32u)) return __LINE__;
     if (h->magic != META_MAGIC) return __LINE__;
@@ -607,7 +610,25 @@ static int verify_metadata(const uint8_t *meta)
                                  ((uint32_t)pold[21u + bp] << 8) |
                                  ((uint32_t)pold[22u + bp] << 16) |
                                  ((uint32_t)pold[23u + bp] << 24);
-                    } else if (ty != 2u) {
+                    } else if (ty == 2u) {
+                        if (ln != 4u) return __LINE__;
+                        policy_response = (uint32_t)pold[20u + bp] |
+                                          ((uint32_t)pold[21u + bp] << 8) |
+                                          ((uint32_t)pold[22u + bp] << 16) |
+                                          ((uint32_t)pold[23u + bp] << 24);
+                    } else if (ty == 3u) {
+                        if (ln != 2u) return __LINE__;
+                        policy_privacy = (uint32_t)pold[20u + bp] |
+                                         ((uint32_t)pold[21u + bp] << 8);
+                    } else if (ty == 4u) {
+                        if (ln == 0u || (ln & 1u)) return __LINE__;
+                        for (uint32_t wi = 0; wi + 1u < ln; wi += 2u) {
+                            uint16_t id = (uint16_t)(pold[20u + bp + wi] |
+                                                     ((uint16_t)pold[21u + bp + wi] << 8));
+                            if (id == 1u) policy_whitelist |= 1u;
+                            else if (id == 2u) policy_whitelist |= 2u;
+                        }
+                    } else {
                         return __LINE__;
                     }
                     bp += 4u + ln;
@@ -647,7 +668,8 @@ static int verify_metadata(const uint8_t *meta)
                 shell_wipe(mac, sizeof(mac));
                 return __LINE__;
             }
-            if (!stub_risk_check(rk, kp, policy_checks)) {
+            (void)policy_privacy;
+            if (!stub_risk_check(rk, kp, policy_checks, policy_response, policy_whitelist)) {
                 shell_wipe(rk, sizeof(rk)); shell_wipe(rik, sizeof(rik)); shell_wipe(mac, sizeof(mac));
                 return __LINE__;
             }

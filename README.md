@@ -31,7 +31,7 @@ M0 同时提供 **C++ Builder 核心 + Win32 原生 GUI**（`dist/shellpack-gui.
 | 异常表、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、资源目录、S14 复验 | ✅ M2a |
 | CFG 壳内 LoadConfig 副本 | ✅（x64/x86；真实 Windows 强制执行未在本环境验证） |
 | 策略公钥轮换窗口 | ✅ M3a（当前/下一版策略公钥，窗口 2..4） |
-| 策略 body / 基础反调试 / RiskVector 生成 | ✅ M3b（checks=PEB/NtGlobalFlag；RiskVector HMAC 已生成，消费端待接） |
+| 策略 body / 基础反调试 / RiskVector 生成 | ✅ M3c（checks/response/privacy/whitelist；PEB BeingDebugged/NtGlobalFlag；RVK HMAC；severity 2/3 边界） |
 | 受控失败 | ✅ M3a（NtTerminateProcess 退出码，无法解析时回退 ud2） |
 | 延迟/Bound 导入、CLR | ⏳ M2b |
 | 异常目录、TLS 回调、CFG/LoadConfig、资源/证书/Overlay | ⏳ M2 |
@@ -148,7 +148,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 - x86：PE32 解析、x86 Stub 自举（Builder 重定位 119 项）、M0/M1b 运行、winmm 非默认 DLL、LZSS 压缩、C++ CLI x86 加壳运行；x86 测试需要可用的 32 位 Wine，本机通过临时 32 位 glibc 前缀运行通过；
 - M2a：x64 `.pdata` 恢复后经 `RtlAddFunctionTable` 注册；x64/x86 TLS 回调按元数据顺序执行（无 raw data）；签名证书表剥离后运行；非证书 Overlay 在壳区段后保留；x64/x86 CFG 目标使用壳内 LoadConfig 副本/Guard CF 表，Stub 保留 Loader 写入的 CFG 指针；x64/x86 resource 样本通过 FindResourceW 验证资源可访问；S14 运行期复验；
 - M3a：策略版本 1 用当前策略公钥，版本 2/3 接受当前或下一版，版本 >=4 只接受下一版；策略窗口前后签名错误由 Builder/Stub 拒绝；篡改导致受控失败退出码非零，不再返回成功。
-- M3b：策略 body 含 checks TLV；Stub 在 RT_MAC 通过后检查 PEB `BeingDebugged` 与 `NtGlobalFlag`（policy checks 位），检测到风险生成带 RVK HMAC 的 RiskVector 并走受控失败；干净环境正常执行。RiskVector 的授权 API 消费/退化边界仍待实现。
+- M3b/M3c：策略 body 含 checks/response/privacy/whitelist TLV；Stub 在 RT_MAC 通过后检查 PEB `BeingDebugged` 与 `NtGlobalFlag`，检测到 severity 3 走受控失败，severity 2 默认继续执行（response bit0 可提升为失败）；白名单可屏蔽对应检查；RiskVector 使用 RVK HMAC 生成。RiskVector 的授权 API 消费尚未接入。
 
 测试使用 Wine 9.0（`WINEDLLOVERRIDES=winedbg.exe=d` 便于快速失败）；如未安装 Wine，端到端用例会跳过。
 
@@ -186,13 +186,13 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 8.1 GUI 使用 M0/M1a/M1b 三档单选，默认 M1b；带 Exception/LoadConfig/CLR 的输入在 M1b 下会明确报错，可切到 M1a/M0（均非完整保护）。
 9. C++ Builder 与 Python Builder 均实现 M0/M1a/M1b 并保持测试一致；GUI 尚无反调试/VM/授权配置项。
 10. **与 v1.1 S8 的当前偏差**：M1b 在 EXE 入口由 Stub 调用 `LdrLoadDll` 加载静态依赖，并直接用 PEB 导出表解析函数；尚未按 v1.1 构造外层明文导入目录/壳私有 IAT（`.shd`）。该做法在本机 Wine 的 EXE 样本上已通过（含 winmm 非默认 DLL），但不满足文档对 DLL loader-lock 的约束；支持 DLL 前必须改回外层导入目录方案或调整文档。
-11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、完整反调试/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。M3b 仅实现基础 PEB/NtGlobalFlag 检查与 RiskVector 生成；策略 response_map/whitelist/privacy、RiskVector 授权消费及 severity=2 退化边界仍待实现。
+11. 延迟/Bound 导入重建、CLR、外层 PE 头签名、阶段标记、完整反调试/授权/VM 尚未实现；x86 无 ASLR（首选基址）支持；x64/x86 CFG 的最终强制行为仍需要在真实 Windows 上验证。M3c 仅实现基础 PEB/NtGlobalFlag 检查与 RiskVector 生成；RiskVector 的授权 API 消费、完整反调试项与更多策略 body 字段仍待后续。
 
 ## 后续里程碑（按 v1.1 §9）
 
 - **M1 剩余/后续**：延迟/Bound 导入完整还原、DLL loader-lock 路径、外层头完整性。
 - **M2a 已完成**：异常表注册、TLS 启动回调、证书剥离、Overlay 保留、LoadConfig 兼容、x64/x86 CFG 壳内 LoadConfig 副本、S14 运行期复验；**M2b 尚未完成**：延迟/Bound、CLR 等。
-- **M3a 已完成**：策略公钥轮换窗口、受控失败；**M3b 部分完成**：策略 checks body、PEB/NtGlobalFlag 反调试、RiskVector HMAC 生成；**仍待**：完整反调试项、RiskVector 授权消费/severity=2 退化、response_map/whitelist/privacy。
+- **M3a/M3c 已完成**：策略公钥轮换窗口、受控失败、策略 checks/response/privacy/whitelist body、PEB/NtGlobalFlag 基础反调试、RiskVector HMAC 生成与 severity 2/3 边界；**仍待**：RiskVector 授权 API 消费与完整反调试项。
 - **M1 已完成**：AES-GCM 全量载荷、LZSS 压缩、PEB API 解析、依赖加载、原区段恢复、重定位、IAT 重建（当前依赖加载采用 `LdrLoadDll`，见已知限制 10）。
 - **M2**：S10a/S9/S11/S12 与 S14；TLS EXE 回调、异常表、CFG/LoadConfig、资源/证书/内存头回写。
 - **M3**：RiskVector、策略下限/公钥窗口、受控失败、反调试。
