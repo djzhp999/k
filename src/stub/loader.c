@@ -236,6 +236,7 @@ int shell_restore_full_payload(uint8_t *payload, uint32_t payload_size,
         if (shell_protect_memory((void *)(uintptr_t)dd_addr, 128, 0x04u, &old_dd) != 0) goto fail;
         memcpy((void *)(uintptr_t)dd_addr, datadir_table, 128);
         memset((void *)(uintptr_t)(dd_addr + 9u * 8u), 0, 8); /* TLS stays 0 */
+        memset((void *)(uintptr_t)(dd_addr + 11u * 8u), 0, 8); /* stale Bound imports ignored */
         shell_protect_memory((void *)(uintptr_t)dd_addr, 128, old_dd, NULL);
     }
     for (int i = (int)count - 1; i >= 0; i--) {

@@ -75,6 +75,8 @@ class M2Tests(unittest.TestCase):
         cls.s_res32 = ROOT / "build/samples/sample_res_x86.exe"
         cls.s_cfg = ROOT / "build/samples/sample_cfg.exe"
         cls.s_cfg32 = ROOT / "build/samples/sample_cfg_x86.exe"
+        cls.s_delay64 = ROOT / "build/samples/sample_delay_x64.exe"
+        cls.s_delay32 = ROOT / "build/samples/sample_delay_x86.exe"
 
     def _run64(self, exe):
         if not self.wine64:
@@ -118,6 +120,18 @@ class M2Tests(unittest.TestCase):
         out_pe = parse_pe(out.read_bytes())
         self.assertEqual(out_pe.datadir(4), (0, 0))
         self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_delay_imports_x64(self):
+        out = self.tmpdir / "delay64.exe"
+        packer.pack_file(self.s_delay64, out, mode="m1b")
+        self.assertEqual(parse_pe(out.read_bytes()).datadir(13), (0, 0))
+        self.assertEqual(self._run64(out).returncode, 42)
+
+    def test_delay_imports_x86(self):
+        out = self.tmpdir / "delay32.exe"
+        packer.pack_file(self.s_delay32, out, mode="m1b")
+        self.assertEqual(parse_pe(out.read_bytes()).datadir(13), (0, 0))
+        self.assertEqual(self._run32(out).returncode, 42)
 
     def test_resources_x64(self):
         out = self.tmpdir / "res64.exe"

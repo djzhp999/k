@@ -122,6 +122,29 @@ def build_cfg_sample(outdir: Path, cc: Path, strip: Path, outname: str) -> None:
     print(f"sample CFG: {outdir / outname}")
 
 
+def build_delay_sample(outdir: Path, cc: Path, lld: Path, libdir: Path,
+                       outname: str, x86: bool) -> None:
+    obj = outdir / (outname + ".delay.o")
+    r = subprocess.run([str(cc), "-O2", "-fno-unwind-tables",
+                        "-fno-asynchronous-unwind-tables", "-c",
+                        str(ROOT / "samples/sample_winmm.c"), "-o", str(obj)],
+                       capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    args = [str(lld), "/nologo", "/entry:mainCRTStartup", "/subsystem:console",
+            "/delayload:winmm.dll", "/out:" + str(outdir / outname), str(obj),
+            str(libdir / "libwinmm.a"), str(libdir / "libkernel32.a"),
+            str(libdir / "libmingwex.a"), str(libdir / "libdelayimp.a")]
+    if x86:
+        args.insert(2, "/safeseh:no")
+    r = subprocess.run(args, capture_output=True, text=True)
+    if r.returncode != 0:
+        sys.stderr.write(r.stdout + r.stderr)
+        raise SystemExit(1)
+    print(f"sample DELAY: {outdir / outname}")
+
+
 def main() -> int:
     outdir = ROOT / "build/samples"
     outdir.mkdir(parents=True, exist_ok=True)
@@ -148,6 +171,12 @@ def main() -> int:
     build_resource_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-windres", "sample_res_x86.exe")
     build_cfg_sample(outdir, CC64, TOOLCHAIN / "x86_64-w64-mingw32-strip", "sample_cfg.exe")
     build_cfg_sample(outdir, CC32, TOOLCHAIN / "i686-w64-mingw32-strip", "sample_cfg_x86.exe")
+    build_delay_sample(outdir, CC64, TOOLCHAIN / "lld-link",
+                       TOOLCHAIN.parent / "x86_64-w64-mingw32/lib",
+                       "sample_delay_x64.exe", False)
+    build_delay_sample(outdir, CC32, TOOLCHAIN / "lld-link",
+                       TOOLCHAIN.parent / "i686-w64-mingw32/lib",
+                       "sample_delay_x86.exe", True)
     return 0
 
 

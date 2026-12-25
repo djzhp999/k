@@ -38,7 +38,9 @@ EXE 进程启动 TLS 回调（无 raw data/zero-fill）。CLR、DLL、TLS raw da
 | PEB `BeingDebugged`、`NtGlobalFlag`、`NtQueryInformationProcess` 检查 | ✅ M3d |
 | RiskVector 生成、RVK HMAC、severity 2/3 边界 | ✅ M3e（授权 API 消费尚未接入） |
 | 受控失败 `NtTerminateProcess` | ✅ M3a |
-| 延迟/Bound 导入重建、CLR、DLL、完整反调试 | ⏳ 后续 |
+| 延迟导入（外层 dir 清零、Stub 还原后由目标延迟加载器解析） | ✅（x64/x86 真实 lld-link 样本） |
+| Bound Import 忽略 / 清零 | ✅（Stub 恢复后清除 DataDirectory[11]） |
+| CLR、DLL、完整反调试 | ⏳ 后续 |
 | M4：VM Engine / Thunk / 异常透明函数 / Native Escape | ⏳ 未开始 |
 | M5：授权、DLL reason、CI L0–L4、SBOM/发布治理 | ⏳ 未开始 |
 | C++ Builder 核心 / CLI | ✅（与 Python Builder / 独立校验器对照） |
@@ -134,12 +136,13 @@ C++ CLI 还支持 `--policy-version <n>`、`--policy-next`；Python CLI 支持 `
 PYTHONPATH=. python3 -m unittest discover -s tests -v
 ```
 
-当前共 **64 项**，覆盖：
+当前共 **66 项**，覆盖：
 
 - PE 结构、元数据 TLV/CRC/content hash/签名/RT_MAC/STUB_HASH/策略窗口；
 - 负向：CRC、签名、RT_MAC、content hash、Stub 代码、策略版本/窗口、CFG 副本、外层头、Overlay 篡改；
 - M0/M1a/M1b 端到端（x64/x86）与 GCM/KW 自测；
 - x86 Stub 重定位、非默认 DLL、LZSS 压缩、C++ CLI x86；
+- 真实 lld-link 延迟导入样本（x64/x86）：外层 dir 清零、Stub 运行后由目标延迟加载器解析；
 - M2a：异常注册、TLS 回调、证书剥离、Overlay 保留、资源、CFG LoadConfig 副本、S14；
 - M3a–M3e：策略公钥窗口、策略 body、受控失败、基础反调试、RiskVector、CFG/LoadConfig 哈希；
 - C++ CLI 与 Python Builder 交叉验证。
@@ -169,7 +172,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
    清外层重定位目录），不支持 ASLR；x86 Stub 是 Builder 重定位的非 PIC。
 2. CLR 仍拒绝。TLS 仅支持 EXE 进程启动回调列表且无 raw data/zero-fill；TLS raw data、DLL TLS、
    线程级 TLS 由 Builder 拒绝。
-3. 延迟导入/Bound 导入未做专门重建；Bound IAT 会被普通解析覆盖。
+3. 延迟导入支持：外层 DataDirectory[13] 被清零，Stub 恢复原目录后由目标自带延迟加载器解析（真实 lld-link 样本通过）。Bound Import 目录在外层清零，Stub 恢复后也会把 DataDirectory[11] 清零，旧绑定地址不被使用；有绑定的目标仍按普通导入解析。
 4. x86/x64 CFG 的真实 Windows 强制执行行为未在本环境验证；Wine 下样本通过。
 5. 完整反调试未实现：硬件断点、时序类检查等仍缺；RiskVector 尚未接入授权 API，severity 2 的授权降级路径未实现。
 6. 外层 PE 头已有 `OUTER_HEADER_HASH` 并在 S1 校验；但 Windows Loader 可能已在 Stub 之前处理 TLS/LoadConfig，且把入口改到 Stub 之外不会经过该校验。Authenticode 尚未实现；输出会剥离证书表。
@@ -184,7 +187,7 @@ PYTHONPATH=. python3 -m unittest discover -s tests -v
 
 ## 后续里程碑（v1.1 §9）
 
-- **M1 剩余**：延迟/Bound 导入重建、DLL loader-lock 路径、Authenticode/GC 外层头策略。
+- **M1 剩余**：DLL loader-lock 路径、Authenticode/GC 外层头策略。
 - **M2a 已完成**；剩余：CLR 支持及相关加载/异常语义。
 - **M3a–M3e 已完成**；剩余：授权 API 接入 RiskVector、完整反调试项、更多策略 body 字段。
 - **M4**：VM Engine、异常透明函数、Thunk、Native Escape、静态异常表注册。

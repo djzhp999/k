@@ -1068,7 +1068,7 @@ static void prepare_m1b(PEInfo& pe, M1aContext& out)
             std::fill(pe.data.begin() + sec.roff, pe.data.begin() + sec.roff + sec.rsize, 0);
     }
     // Remove Loader-facing tables; Stub restores the original header at the end.
-    for (int idx : {1, 3, 5, 9, 10, 11, 12}) {
+    for (int idx : {1, 3, 5, 9, 10, 11, 12, 13}) {
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8, 0);
         wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8 + 4, 0);
     }

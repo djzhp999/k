@@ -261,7 +261,7 @@ def _prepare_m1b(pe, keys):
         if sec.raw_size:
             data[sec.raw_offset:sec.raw_offset + sec.raw_size] = b"\x00" * sec.raw_size
     # Remove loader-facing tables; Stub restores the original header after payload restore.
-    for idx in (1, 3, 5, 9, 10, 11, 12):
+    for idx in (1, 3, 5, 9, 10, 11, 12, 13):
         struct.pack_into("<II", data, pe.data_dir_offset + idx * 8, 0, 0)
     pe.data = data
     payload = dict(rva=1, size=len(ct), cipher=1, nonce=nonce, tag=tag, reserved=reserved)
