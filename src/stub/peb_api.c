@@ -1,4 +1,5 @@
 #include "peb_api.h"
+#include "stub_arch.h"
 #include <stddef.h>
 
 static int strchr_ascii(const char *s, char c)
@@ -35,21 +36,25 @@ static int wide_name_eq(const uint16_t *w, uint16_t byte_len, const char *name)
 
 static void *find_module(const char *name)
 {
-    uint64_t peb = 0;
+    uintptr_t peb = 0;
+#if SHELL_ARCH_X64
     __asm__ volatile("movq %%gs:0x60, %0" : "=r"(peb));
+#else
+    __asm__ volatile("movl %%fs:0x30, %0" : "=r"(peb));
+#endif
     if (!peb) return NULL;
-    uint64_t ldr = *(const uint64_t *)(uintptr_t)(peb + 0x18);
+    uintptr_t ldr = *(const uintptr_t *)(uintptr_t)(peb + SHELL_PEB_LDR_OFF);
     if (!ldr) return NULL;
-    uint64_t head = ldr + 0x20; /* InMemoryOrderModuleList */
-    uint64_t link = *(const uint64_t *)(uintptr_t)head;
+    uintptr_t head = ldr + SHELL_LDR_INMEM_HEAD_OFF;
+    uintptr_t link = *(const uintptr_t *)(uintptr_t)head;
     for (int n = 0; n < 256 && link && link != head; n++) {
-        uint64_t entry = link - 0x10; /* InMemoryOrderLinks */
-        uint64_t base = *(const uint64_t *)(uintptr_t)(entry + 0x30);
-        uint16_t len = *(const uint16_t *)(uintptr_t)(entry + 0x58);
-        uint64_t buf = *(const uint64_t *)(uintptr_t)(entry + 0x60);
+        uintptr_t entry = link - SHELL_LDR_INMEM_LINK_OFF;
+        uintptr_t base = *(const uintptr_t *)(uintptr_t)(entry + SHELL_LDR_DLLBASE_OFF);
+        uint16_t len = *(const uint16_t *)(uintptr_t)(entry + SHELL_LDR_BASEDLLNAME_LEN_OFF);
+        uintptr_t buf = *(const uintptr_t *)(uintptr_t)(entry + SHELL_LDR_BASEDLLNAME_BUF_OFF);
         if (base && buf && wide_name_eq((const uint16_t *)(uintptr_t)buf, len, name))
             return (void *)(uintptr_t)base;
-        link = *(const uint64_t *)(uintptr_t)link;
+        link = *(const uintptr_t *)(uintptr_t)link;
     }
     return NULL;
 }
@@ -67,9 +72,9 @@ static void *resolve_export_in_module(uint64_t base, const char *name, int depth
     if (e_lfanew < 0x40 || e_lfanew > 0x10000) return NULL;
     if (*(const uint32_t *)(b + e_lfanew) != 0x00004550u) return NULL;
     const uint8_t *opt = b + e_lfanew + 24;
-    if (*(const uint16_t *)opt != 0x20B) return NULL;
-    uint32_t export_rva = *(const uint32_t *)(opt + 112);
-    uint32_t export_size = *(const uint32_t *)(opt + 116);
+    if (*(const uint16_t *)opt != SHELL_PE_MAGIC) return NULL;
+    uint32_t export_rva = *(const uint32_t *)(opt + SHELL_OPT_DATA_DIR_OFF);
+    uint32_t export_size = *(const uint32_t *)(opt + SHELL_OPT_DATA_DIR_OFF + 4);
     if (!export_rva || !export_size) return NULL;
     const uint8_t *exp = b + export_rva;
     uint32_t num_names = *(const uint32_t *)(exp + 24);
@@ -120,9 +125,9 @@ static void *resolve_ordinal_in_module(uint64_t base, uint32_t ordinal, int dept
     if (e_lfanew < 0x40 || e_lfanew > 0x10000) return NULL;
     if (*(const uint32_t *)(b + e_lfanew) != 0x00004550u) return NULL;
     const uint8_t *opt = b + e_lfanew + 24;
-    if (*(const uint16_t *)opt != 0x20B) return NULL;
-    uint32_t export_rva = *(const uint32_t *)(opt + 112);
-    uint32_t export_size = *(const uint32_t *)(opt + 116);
+    if (*(const uint16_t *)opt != SHELL_PE_MAGIC) return NULL;
+    uint32_t export_rva = *(const uint32_t *)(opt + SHELL_OPT_DATA_DIR_OFF);
+    uint32_t export_size = *(const uint32_t *)(opt + SHELL_OPT_DATA_DIR_OFF + 4);
     if (!export_rva || !export_size) return NULL;
     const uint8_t *exp = b + export_rva;
     uint32_t base_ord = *(const uint32_t *)(exp + 16);
@@ -181,12 +186,16 @@ void *shell_load_module(const char *module_name)
     if (n + 1 >= sizeof(wname) / sizeof(wname[0])) return NULL;
     for (size_t i = 0; i <= n; i++) wname[i] = (uint16_t)(uint8_t)name[i];
     uint16_t wlen = (uint16_t)n; // bytes
+#if SHELL_ARCH_X64
     struct { uint16_t Length; uint16_t MaximumLength; uint32_t Pad; uint16_t *Buffer; } us;
+    us.Pad = 0;
+#else
+    struct { uint16_t Length; uint16_t MaximumLength; uint16_t *Buffer; } us;
+#endif
     us.Length = (uint16_t)(n * 2u);
     us.MaximumLength = (uint16_t)((n + 1u) * 2u);
-    us.Pad = 0;
     us.Buffer = wname;
-    typedef int32_t (*ldr_load_t)(uint16_t *, uint32_t, void *, void **);
+    typedef int32_t (SHELL_STDCALL *ldr_load_t)(uint16_t *, uint32_t, void *, void **);
     void *fnp = shell_resolve_module_export("ntdll.dll", "LdrLoadDll");
     if (!fnp) return NULL;
     void *handle = NULL;
@@ -208,15 +217,15 @@ void *shell_resolve_module_export(const char *module_name, const char *export_na
 
 void *shell_alloc_pages(uint64_t size)
 {
-    typedef void *(*va_t)(void *, uint64_t, uint32_t, uint32_t);
+    typedef void *(SHELL_STDCALL *va_t)(void *, uintptr_t, uint32_t, uint32_t);
     void *fnp = shell_resolve_module_export("kernel32.dll", "VirtualAlloc");
     if (!fnp || size == 0) return NULL;
-    return ((va_t)fnp)(NULL, size, 0x3000u, 0x04u);
+    return ((va_t)fnp)(NULL, (uintptr_t)size, 0x3000u, 0x04u);
 }
 
 void shell_free_pages(void *ptr)
 {
-    typedef int32_t (*vf_t)(void *, uint64_t, uint32_t);
+    typedef int32_t (SHELL_STDCALL *vf_t)(void *, uintptr_t, uint32_t);
     if (!ptr) return;
     void *fnp = shell_resolve_module_export("kernel32.dll", "VirtualFree");
     if (fnp) ((vf_t)fnp)(ptr, 0, 0x8000u);
@@ -224,7 +233,7 @@ void shell_free_pages(void *ptr)
 
 int shell_terminate_process(uint32_t code)
 {
-    typedef int32_t (*nt_term_t)(void *, uint32_t);
+    typedef int32_t (SHELL_STDCALL *nt_term_t)(void *, uint32_t);
     void *fnp = shell_resolve_module_export("ntdll.dll", "NtTerminateProcess");
     if (!fnp) return -1;
     nt_term_t fn = (nt_term_t)fnp;
@@ -233,12 +242,12 @@ int shell_terminate_process(uint32_t code)
 
 int shell_protect_memory(void *base, uint64_t size, uint32_t new_protect, uint32_t *old_protect)
 {
-    typedef int32_t (*nt_protect_t)(void *, void **, uint64_t *, uint32_t, uint32_t *);
+    typedef int32_t (SHELL_STDCALL *nt_protect_t)(void *, void **, uintptr_t *, uint32_t, uint32_t *);
     void *fnp = shell_resolve_module_export("ntdll.dll", "NtProtectVirtualMemory");
     if (!fnp) return -1;
     nt_protect_t fn = (nt_protect_t)fnp;
     void *addr = base;
-    uint64_t len = size;
+    uintptr_t len = (uintptr_t)size;
     uint32_t old = 0;
     int32_t status = fn((void *)(intptr_t)-1, &addr, &len, new_protect, &old);
     if (old_protect) *old_protect = old;

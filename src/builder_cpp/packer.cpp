@@ -179,6 +179,8 @@ struct PEInfo {
     uint64_t image_base = 0;
     uint32_t size_image = 0, size_headers = 0, checksum = 0;
     uint16_t subsystem = 0, dll_chars = 0;
+    bool x64 = true;
+    uint32_t data_dir_offset = 0;
     std::array<std::pair<uint32_t, uint32_t>, 16> dirs{};
     std::vector<Section> sections;
     uint32_t section_table = 0;
@@ -200,9 +202,12 @@ static PEInfo parse_pe(std::vector<uint8_t> data)
     pe.characteristics = rd16(pe.data, pe.coff + 18);
     pe.opt = pe.coff + 20;
     if ((uint64_t)pe.opt + pe.opt_size > pe.data.size()) throw PackError("truncated optional header");
-    if (rd16(pe.data, pe.opt) != 0x20B) throw PackError("only PE32+ x64 is supported");
+    uint16_t magic = rd16(pe.data, pe.opt);
+    pe.x64 = magic == 0x20B;
+    if (!pe.x64 && magic != 0x10B) throw PackError("only PE32 (x86) or PE32+ (x64) is supported");
+    if (pe.opt_size < (pe.x64 ? 0xF0u : 0xE0u)) throw PackError("optional header too small");
     pe.entry = rd32(pe.data, pe.opt + 16);
-    pe.image_base = rd64(pe.data, pe.opt + 24);
+    pe.image_base = pe.x64 ? rd64(pe.data, pe.opt + 24) : (uint64_t)rd32(pe.data, pe.opt + 28);
     pe.section_align = rd32(pe.data, pe.opt + 32);
     pe.file_align = rd32(pe.data, pe.opt + 36);
     pe.size_image = rd32(pe.data, pe.opt + 56);
@@ -210,10 +215,12 @@ static PEInfo parse_pe(std::vector<uint8_t> data)
     pe.checksum = rd32(pe.data, pe.opt + 64);
     pe.subsystem = rd16(pe.data, pe.opt + 68);
     pe.dll_chars = rd16(pe.data, pe.opt + 70);
-    uint32_t num_dirs = rd32(pe.data, pe.opt + 108);
+    pe.data_dir_offset = pe.x64 ? 112u : 96u;
+    uint32_t num_dirs = rd32(pe.data, pe.opt + (pe.x64 ? 108u : 92u));
     for (uint32_t i = 0; i < 16; i++) {
-        if (i < num_dirs && (uint64_t)pe.opt + 112 + i * 8 + 8 <= pe.data.size())
-            pe.dirs[i] = {rd32(pe.data, pe.opt + 112 + i * 8), rd32(pe.data, pe.opt + 112 + i * 8 + 4)};
+        if (i < num_dirs && (uint64_t)pe.opt + pe.data_dir_offset + i * 8 + 8 <= pe.data.size())
+            pe.dirs[i] = {rd32(pe.data, pe.opt + pe.data_dir_offset + i * 8),
+                          rd32(pe.data, pe.opt + pe.data_dir_offset + i * 8 + 4)};
         else
             pe.dirs[i] = {0, 0};
     }
@@ -239,7 +246,11 @@ static PEInfo parse_pe(std::vector<uint8_t> data)
 
 static void check_m0_supported(const PEInfo& pe)
 {
-    if (pe.machine != 0x8664) throw PackError("M0 supports only x64");
+    if (pe.x64) {
+        if (pe.machine != 0x8664) throw PackError("PE32+ image is not AMD64");
+    } else {
+        if (pe.machine != 0x14C) throw PackError("PE32 image is not x86");
+    }
     if (pe.characteristics & 0x2000) throw PackError("E_DLL_UNSUPPORTED: M0 supports EXE only");
     if (pe.size_headers > pe.data.size() || pe.size_headers < pe.opt) throw PackError("bad SizeOfHeaders");
     if (pe.section_align < pe.file_align || pe.file_align == 0) throw PackError("bad alignment");
@@ -743,7 +754,8 @@ std::wstring exe_dir_w()
 bool data_files_ready(const std::wstring& dataDir)
 {
     static const wchar_t* names[] = {
-        L"stub_image.bin", L"release_priv.bin", L"release_pub.bin",
+        L"stub_image.bin", L"stub_image_x86.bin", L"stub_x86_relocs.bin",
+        L"release_priv.bin", L"release_pub.bin",
         L"policy_priv.bin", L"policy_pub.bin", L"rk.bin",
     };
     for (const wchar_t* name : names) {
@@ -866,8 +878,8 @@ static void prepare_m1b(PEInfo& pe, M1aContext& out)
     }
     // Remove Loader-facing tables; Stub restores the original header at the end.
     for (int idx : {1, 3, 5, 11, 12}) {
-        wr32(pe.data, pe.opt + 112 + idx * 8, 0);
-        wr32(pe.data, pe.opt + 112 + idx * 8 + 4, 0);
+        wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8, 0);
+        wr32(pe.data, pe.opt + pe.data_dir_offset + idx * 8 + 4, 0);
     }
     out.payload.rva = 1; // placeholder; final rva is computed from metadata size
     out.payload.size = (uint32_t)ct.size();
@@ -887,14 +899,47 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
         check_m0_supported(pe);
         for (const auto& s : pe.sections)
             if (s.name == ".shl") throw PackError("input already contains .shl");
+        if (!pe.x64) {
+            // The x86 Stub is Builder-relocated and not Loader-relocatable.
+            // Force loading at the input's preferred ImageBase.
+            wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) & ~0x40u));
+            wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8, 0);
+            wr32(pe.data, pe.opt + pe.data_dir_offset + 5 * 8 + 4, 0);
+        }
         Keys keys = load_keys(dataDir);
         M1aContext m1actx;
         if (m1a && m1b) throw PackError("choose one payload mode");
         if (m1b) prepare_m1b(pe, m1actx);
         else if (m1a) prepare_m1a(pe, m1actx);
-        auto stub = read_file(join_path(dataDir, L"stub_image.bin"));
+        auto stub = read_file(join_path(dataDir, pe.x64 ? L"stub_image.bin" : L"stub_image_x86.bin"));
         if (stub.size() != SHELL_STUB_IMAGE_SIZE) throw PackError("stub image size mismatch");
+        std::vector<uint32_t> stub_relocs;
+        if (!pe.x64) {
+            auto rb = read_file(join_path(dataDir, L"stub_x86_relocs.bin"));
+            if (rb.size() < 4) throw PackError("bad x86 relocation file");
+            uint32_t cnt = rd32(rb, 0);
+            if (rb.size() != 4u + (size_t)cnt * 4u) throw PackError("bad x86 relocation file size");
+            for (uint32_t i = 0; i < cnt; i++) stub_relocs.push_back(rd32(rb, 4u + i * 4u));
+        }
         uint32_t rva = new_section_rva(pe);
+        if (!pe.x64) {
+            uint32_t delta = (uint32_t)(pe.image_base + rva - 0x10000000u);
+            for (uint32_t rel : stub_relocs) {
+                if ((uint64_t)rel + 4 > stub.size()) throw PackError("x86 stub relocation outside image");
+                wr32(stub, rel, rd32(stub, rel) + delta);
+            }
+            const uint8_t magic[4] = {0x41, 0x54, 0x45, 0x4D};
+            size_t mp = std::string::npos;
+            for (size_t i = 0; i + 4 <= stub.size(); i++) {
+                if (std::memcmp(stub.data() + i, magic, 4) == 0) {
+                    if (mp != std::string::npos) throw PackError("duplicate x86 metadata magic");
+                    mp = i;
+                }
+            }
+            if (mp == std::string::npos) throw PackError("x86 metadata magic not found");
+            uint32_t meta_va = (uint32_t)(pe.image_base + rva + 0x10000u);
+            wr32(stub, mp, meta_va);
+        }
         const uint8_t marker[5] = {0xE9, 0x53, 0x48, 0x4D, 0x4A};
         size_t marker_pos = std::string::npos;
         for (size_t i = 0; i + sizeof(marker) <= stub.size(); i++) {

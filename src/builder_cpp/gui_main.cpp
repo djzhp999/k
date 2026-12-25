@@ -110,7 +110,8 @@ void do_pack(HWND hwnd)
         if (data_files_ready(base)) data = base;
         else {
             static const wchar_t* names[] = {
-                L"stub_image.bin", L"release_priv.bin", L"release_pub.bin",
+                L"stub_image.bin", L"stub_image_x86.bin", L"stub_x86_relocs.bin",
+                L"release_priv.bin", L"release_pub.bin",
                 L"policy_priv.bin", L"policy_pub.bin", L"rk.bin",
             };
             std::wstring msg = L"未找到完整的数据文件。\n\n已查找：\n  ";

@@ -9,7 +9,7 @@
   "sections": [
     {
       "name": ".text",
-      "vsize": 44156,
+      "vsize": 44220,
       "vaddr": 4096,
       "rsize": 44544,
       "roff": 1024

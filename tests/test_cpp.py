@@ -54,7 +54,8 @@ class CppBuilderTests(unittest.TestCase):
         if r.returncode:
             raise RuntimeError(r.stdout + r.stderr)
         samples = [ROOT / "build/samples" / n for n in
-                   ("sample_exit42.exe", "sample_winmm.exe", "sample_reloc.exe", "sample_pad.exe")]
+                   ("sample_exit42.exe", "sample_winmm.exe", "sample_reloc.exe", "sample_pad.exe",
+                    "sample_exit42_x86.exe")]
         if not all(p.exists() for p in samples):
             r = run([sys.executable, str(ROOT / "tools/build_sample.py")])
             if r.returncode:

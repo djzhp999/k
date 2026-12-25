@@ -91,6 +91,8 @@ def main() -> int:
                  "policy_pub.bin", "rk.bin"):
         shutil.copy2(ROOT / "keys" / name, data / name)
     shutil.copy2(ROOT / "build/stub/stub_image.bin", data / "stub_image.bin")
+    shutil.copy2(ROOT / "build/stub/stub_image_x86.bin", data / "stub_image_x86.bin")
+    shutil.copy2(ROOT / "build/stub/stub_x86_relocs.bin", data / "stub_x86_relocs.bin")
     # Also keep a data directory beside the build-tree executables, so running
     # build/cpp/shellpack-gui.exe or shellpack.exe directly works too.
     build_data = OUT / "data"

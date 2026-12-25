@@ -5,7 +5,9 @@ from dataclasses import dataclass
 from typing import List, Tuple
 
 PE_FILE_MACHINE_AMD64 = 0x8664
+PE_FILE_MACHINE_I386 = 0x14C
 PE32PLUS_MAGIC = 0x20B
+PE32_MAGIC = 0x10B
 
 
 def align_up(x: int, a: int) -> int:
@@ -59,6 +61,10 @@ class PEInfo:
             return self.data_dirs[index]
         return (0, 0)
 
+    @property
+    def data_dir_offset(self) -> int:
+        return self.opt + (112 if self.x64 else 96)
+
     def relocs_stripped(self) -> bool:
         return bool(self.characteristics & 0x0001)
 
@@ -78,10 +84,13 @@ def parse_pe(data: bytes) -> PEInfo:
         raise ValueError("truncated optional header")
     magic = struct.unpack_from("<H", data, opt)[0]
     x64 = magic == PE32PLUS_MAGIC
-    if not x64:
-        raise ValueError("only PE32+ (x64) is supported in M0")
+    if not x64 and magic != PE32_MAGIC:
+        raise ValueError("only PE32 (x86) or PE32+ (x64) images are supported")
     entry = struct.unpack_from("<I", data, opt + 16)[0]
-    image_base = struct.unpack_from("<Q", data, opt + 24)[0]
+    if x64:
+        image_base = struct.unpack_from("<Q", data, opt + 24)[0]
+    else:
+        image_base = struct.unpack_from("<I", data, opt + 28)[0]
     sec_align = struct.unpack_from("<I", data, opt + 32)[0]
     file_align = struct.unpack_from("<I", data, opt + 36)[0]
     size_image = struct.unpack_from("<I", data, opt + 56)[0]
@@ -89,11 +98,13 @@ def parse_pe(data: bytes) -> PEInfo:
     checksum = struct.unpack_from("<I", data, opt + 64)[0]
     subsystem = struct.unpack_from("<H", data, opt + 68)[0]
     dll_chars = struct.unpack_from("<H", data, opt + 70)[0]
-    num_dirs = struct.unpack_from("<I", data, opt + 108)[0]
+    num_dirs_off = 108 if x64 else 92
+    dirs_off = 112 if x64 else 96
+    num_dirs = struct.unpack_from("<I", data, opt + num_dirs_off)[0]
     dirs: List[Tuple[int, int]] = []
     for i in range(16):
         if i < num_dirs:
-            dirs.append(struct.unpack_from("<II", data, opt + 112 + i * 8))
+            dirs.append(struct.unpack_from("<II", data, opt + dirs_off + i * 8))
         else:
             dirs.append((0, 0))
     sec_table = opt + opt_size
@@ -119,8 +130,12 @@ def parse_pe(data: bytes) -> PEInfo:
 
 def check_m0_supported(pe: PEInfo) -> None:
     d = pe.data
-    if pe.machine != PE_FILE_MACHINE_AMD64:
-        raise ValueError(f"M0 supports only x64 (machine {pe.machine:#x})")
+    if pe.x64:
+        if pe.machine != PE_FILE_MACHINE_AMD64:
+            raise ValueError(f"PE32+ image is not AMD64 (machine {pe.machine:#x})")
+    else:
+        if pe.machine != PE_FILE_MACHINE_I386:
+            raise ValueError(f"PE32 image is not x86 (machine {pe.machine:#x})")
     if pe.characteristics & 0x2000:
         raise ValueError("E_DLL_UNSUPPORTED: M0 supports EXE only (DLL entry/reason dispatch not implemented)")
     if pe.size_of_headers > len(d) or pe.size_of_headers < pe.opt:

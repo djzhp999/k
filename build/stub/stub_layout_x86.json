@@ -1,0 +1,51 @@
+{
+  "entry_offset": 4096,
+  "metadata_offset": 65536,
+  "stub_size": 65536,
+  "metadata_delta": 61440,
+  "tail_jump_rva": 4116,
+  "stub_entry_code_off": 4096,
+  "size_of_image": 65536,
+  "sections": [
+    {
+      "name": ".text",
+      "vsize": 44018,
+      "vaddr": 4096,
+      "rsize": 44032,
+      "roff": 1024
+    },
+    {
+      "name": ".rdata",
+      "vsize": 3896,
+      "vaddr": 49152,
+      "rsize": 4096,
+      "roff": 45056
+    },
+    {
+      "name": ".buildid",
+      "vsize": 53,
+      "vaddr": 53248,
+      "rsize": 512,
+      "roff": 49152
+    },
+    {
+      "name": ".data",
+      "vsize": 4,
+      "vaddr": 57344,
+      "rsize": 512,
+      "roff": 49664
+    },
+    {
+      "name": ".reloc",
+      "vsize": 328,
+      "vaddr": 61440,
+      "rsize": 512,
+      "roff": 50176
+    }
+  ],
+  "stub_exe_size": 53248,
+  "link_image_base": 268435456,
+  "meta_magic": 1296389185,
+  "meta_ptr_rva": 57344,
+  "reloc_count": 119
+}

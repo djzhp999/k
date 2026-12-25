@@ -1,6 +1,7 @@
 #include "loader.h"
 #include "peb_api.h"
 #include "crypto.h"
+#include "stub_arch.h"
 #include <stdint.h>
 #include <stddef.h>
 #include <stdbool.h>
@@ -18,11 +19,19 @@ static uint32_t r32(const uint8_t *p) {
 }
 static uint64_t loader_image_base(void)
 {
-    uint64_t peb = 0, base = 0;
+    uintptr_t peb = 0, base = 0;
+#if SHELL_ARCH_X64
     __asm__ volatile("movq %%gs:0x60, %0" : "=r"(peb));
     if (!peb) return 0;
-    memcpy(&base, (const void *)(uintptr_t)(peb + 0x10), 8);
-    return base;
+    memcpy(&base, (const void *)(uintptr_t)(peb + SHELL_PEB_IMAGE_BASE_OFF), 8);
+#else
+    __asm__ volatile("movl %%fs:0x30, %0" : "=r"(peb));
+    if (!peb) return 0;
+    uint32_t b32 = 0;
+    memcpy(&b32, (const void *)(uintptr_t)(peb + SHELL_PEB_IMAGE_BASE_OFF), 4);
+    base = b32;
+#endif
+    return (uint64_t)base;
 }
 
 static int apply_relocations(uint64_t base, const uint8_t *reloc_meta)
@@ -79,10 +88,16 @@ static int rebuild_imports(uint64_t base, const uint8_t *import_meta)
         if (!module) return 0;
         uint32_t thunk_rva = orig_first ? orig_first : first;
         for (uint32_t ti = 0; ti < 0x100000u; ti++) {
+#if SHELL_ARCH_X64
             uint64_t v = 0;
             memcpy(&v, (const void *)(uintptr_t)(base + thunk_rva + (uint64_t)ti * 8u), 8);
+#else
+            uint32_t v = 0;
+            memcpy(&v, (const void *)(uintptr_t)(base + thunk_rva + (uint64_t)ti * 4u), 4);
+#endif
             if (v == 0) break;
             void *fn = NULL;
+#if SHELL_ARCH_X64
             if (v & 0x8000000000000000ULL) {
                 fn = shell_resolve_export_by_ordinal(module, (uint32_t)(v & 0xFFFFu));
             } else {
@@ -90,9 +105,23 @@ static int rebuild_imports(uint64_t base, const uint8_t *import_meta)
                 const char *fname = (const char *)(uintptr_t)(base + nrva + 2u);
                 fn = shell_resolve_export_by_name(module, fname);
             }
+#else
+            if (v & 0x80000000u) {
+                fn = shell_resolve_export_by_ordinal(module, (uint32_t)(v & 0xFFFFu));
+            } else {
+                uint32_t nrva = (uint32_t)(v & 0x7FFFFFFFu);
+                const char *fname = (const char *)(uintptr_t)(base + nrva + 2u);
+                fn = shell_resolve_export_by_name(module, fname);
+            }
+#endif
             if (!fn) return 0;
+#if SHELL_ARCH_X64
             uint64_t addr = (uint64_t)(uintptr_t)fn;
             memcpy((void *)(uintptr_t)(base + first + (uint64_t)ti * 8u), &addr, 8);
+#else
+            uint32_t addr = (uint32_t)(uintptr_t)fn;
+            memcpy((void *)(uintptr_t)(base + first + (uint64_t)ti * 4u), &addr, 4);
+#endif
         }
     }
     return 1;
@@ -164,7 +193,7 @@ int shell_restore_full_payload(uint8_t *payload, uint32_t payload_size,
         const uint8_t *hdr = (const uint8_t *)(uintptr_t)image_base;
         uint32_t e_lfanew = r32(hdr + 0x3C);
         if (e_lfanew < 0x40 || e_lfanew > 0x10000) goto fail;
-        uint64_t dd_addr = image_base + e_lfanew + 24 + 112;
+        uint64_t dd_addr = image_base + e_lfanew + 24 + SHELL_OPT_DATA_DIR_OFF;
         uint32_t old_dd = 0;
         if (shell_protect_memory((void *)(uintptr_t)dd_addr, 128, 0x04u, &old_dd) != 0) goto fail;
         memcpy((void *)(uintptr_t)dd_addr, datadir_table, 128);

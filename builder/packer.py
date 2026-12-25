@@ -19,14 +19,47 @@ from . import metadata as md
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def load_stub() -> tuple[bytes, dict]:
-    img_path = ROOT / "build/stub/stub_image.bin"
-    layout_path = ROOT / "build/stub/stub_layout.json"
+def load_stub(arch_x64: bool):
+    if arch_x64:
+        img_path = ROOT / "build/stub/stub_image.bin"
+        layout_path = ROOT / "build/stub/stub_layout.json"
+        relocs = []
+    else:
+        img_path = ROOT / "build/stub/stub_image_x86.bin"
+        layout_path = ROOT / "build/stub/stub_layout_x86.json"
+        rel_path = ROOT / "build/stub/stub_x86_relocs.bin"
+        if not rel_path.exists():
+            raise SystemExit("x86 stub relocations not built; run tools/build_stub.py first")
+        rb = rel_path.read_bytes()
+        if len(rb) < 4:
+            raise SystemExit("bad x86 relocation file")
+        count = struct.unpack_from("<I", rb, 0)[0]
+        if len(rb) != 4 + count * 4:
+            raise SystemExit("bad x86 relocation file size")
+        relocs = list(struct.unpack_from("<%dI" % count, rb, 4)) if count else []
     if not img_path.exists() or not layout_path.exists():
         raise SystemExit("stub not built; run tools/build_stub.py first")
     layout = json.loads(layout_path.read_text())
     img = bytearray(img_path.read_bytes())
-    return img, layout
+    return img, layout, relocs
+
+
+def apply_stub_relocations(stub_img: bytearray, layout: dict, pe, rva: int, relocs: list[int]) -> None:
+    if not relocs:
+        return
+    link_base = int(layout["link_image_base"])
+    delta = (pe.image_base + rva - link_base) & 0xFFFFFFFF
+    for rel in relocs:
+        if rel + 4 > len(stub_img):
+            raise ValueError("stub relocation outside image")
+        val = struct.unpack_from("<I", stub_img, rel)[0]
+        struct.pack_into("<I", stub_img, rel, (val + delta) & 0xFFFFFFFF)
+    magic = struct.pack("<I", int(layout["meta_magic"]))
+    if stub_img.count(magic) != 1:
+        raise ValueError("x86 metadata magic not unique")
+    meta_va = (pe.image_base + rva + 0x10000) & 0xFFFFFFFF
+    off = stub_img.find(magic)
+    struct.pack_into("<I", stub_img, off, meta_va)
 
 
 def _primary_section(pe):
@@ -110,7 +143,7 @@ def _prepare_m1b(pe, keys):
             data[sec.raw_offset:sec.raw_offset + sec.raw_size] = b"\x00" * sec.raw_size
     # Remove loader-facing tables; Stub restores the original header after payload restore.
     for idx in (1, 3, 5, 11, 12):
-        struct.pack_into("<II", data, pe.opt + 112 + idx * 8, 0, 0)
+        struct.pack_into("<II", data, pe.data_dir_offset + idx * 8, 0, 0)
     pe.data = data
     payload = dict(rva=1, size=len(ct), cipher=1, nonce=nonce, tag=tag, reserved=reserved)
     return pe, payload, pek, salt, ct
@@ -120,12 +153,21 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
     data = in_path.read_bytes()
     pe = parse_pe(data)
     check_m0_supported(pe)
+    if not pe.x64:
+        # The x86 Stub is relocated by the Builder to the input's preferred
+        # ImageBase and is not Loader-relocatable. Force the preferred base.
+        d = bytearray(pe.data)
+        dll = struct.unpack_from("<H", d, pe.opt + 70)[0] & ~0x40
+        struct.pack_into("<H", d, pe.opt + 70, dll)
+        struct.pack_into("<II", d, pe.data_dir_offset + 5 * 8, 0, 0)
+        pe.data = d
     if any(s.name == ".shl" for s in pe.sections):
         raise ValueError("input already contains .shl (refusing double pack)")
-    stub_img, layout = load_stub()
+    stub_img, layout, relocs = load_stub(pe.x64)
     if len(stub_img) != int(layout["stub_size"]):
         raise ValueError("stub image size mismatch")
     rva = new_section_rva(pe)
+    apply_stub_relocations(stub_img, layout, pe, rva, relocs)
     tail_rva = int(layout["tail_jump_rva"])
     # Builder-patched direct rel32 from the tail jump to the original OEP.
     disp = pe.entry_rva - (rva + tail_rva + 5)

@@ -11,6 +11,7 @@
 #include "aes_gcm.h"
 #include "peb_api.h"
 #include "loader.h"
+#include "stub_arch.h"
 #include "compress.h"
 
 #include "tweetnacl.h"
@@ -203,10 +204,18 @@ static void metadata_content_hash(const uint8_t *meta, uint32_t size,
 
 static uint64_t stub_image_base(void)
 {
-    uint64_t peb = 0, image_base = 0;
+    uintptr_t peb = 0, image_base = 0;
+#if SHELL_ARCH_X64
     __asm__ volatile("movq %%gs:0x60, %0" : "=r"(peb));
     if (!peb) return 0;
-    memcpy(&image_base, (const void *)(uintptr_t)(peb + 0x10), 8);
+    memcpy(&image_base, (const void *)(uintptr_t)(peb + SHELL_PEB_IMAGE_BASE_OFF), 8);
+#else
+    __asm__ volatile("movl %%fs:0x30, %0" : "=r"(peb));
+    if (!peb) return 0;
+    uint32_t base32 = 0;
+    memcpy(&base32, (const void *)(uintptr_t)(peb + SHELL_PEB_IMAGE_BASE_OFF), 4);
+    image_base = base32;
+#endif
     return image_base;
 }
 
@@ -220,9 +229,10 @@ static int stub_meta_fits(const uint8_t *meta, uint32_t size)
     if (*(const uint32_t *)(base + e_lfanew) != 0x00004550u) return 0;
     uint16_t nsec = *(const uint16_t *)(base + e_lfanew + 6);
     uint16_t opt_size = *(const uint16_t *)(base + e_lfanew + 20);
-    if (nsec == 0 || nsec > 96 || opt_size < 0xF0) return 0;
     const uint8_t *opt = base + e_lfanew + 24;
-    if (*(const uint16_t *)opt != 0x20B) return 0;
+    uint16_t magic = *(const uint16_t *)opt;
+    if (magic != 0x20B && magic != 0x10B) return 0;
+    if (nsec == 0 || nsec > 96 || opt_size < (magic == 0x10B ? 0xE0u : 0xF0u)) return 0;
     uint32_t size_headers = *(const uint32_t *)(opt + 60);
     if (size_headers < 0x40 || size_headers > 0x1000000u) return 0;
     uint64_t sec_off = (uint64_t)(opt - base) + opt_size;
@@ -255,9 +265,10 @@ static int stub_rva_fits(uint64_t rva, uint64_t size)
     if (*(const uint32_t *)(base + e_lfanew) != 0x00004550u) return 0;
     uint16_t nsec = *(const uint16_t *)(base + e_lfanew + 6);
     uint16_t opt_size = *(const uint16_t *)(base + e_lfanew + 20);
-    if (nsec == 0 || nsec > 96 || opt_size < 0xF0) return 0;
     const uint8_t *opt = base + e_lfanew + 24;
-    if (*(const uint16_t *)opt != 0x20B) return 0;
+    uint16_t magic = *(const uint16_t *)opt;
+    if (magic != 0x20B && magic != 0x10B) return 0;
+    if (nsec == 0 || nsec > 96 || opt_size < (magic == 0x10B ? 0xE0u : 0xF0u)) return 0;
     uint32_t size_headers = *(const uint32_t *)(opt + 60);
     if (size_headers < 0x40 || size_headers > 0x1000000u) return 0;
     uint64_t sec_off = (uint64_t)(opt - base) + opt_size;
