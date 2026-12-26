@@ -12,6 +12,6 @@
 - M3f 增加 OUTER_HEADER_HASH 外层头哈希校验；失败退出码低字节固定为 0xDE。
 - M3g 增加 OVERLAY_META 与运行时 Overlay 文件哈希校验。
 - 签名目标会剥离证书表，输出文件不再带 Authenticode 签名；非证书 Overlay 会保留在壳区段之后。
-- x86 M1b 非 CFG 目标支持 ASLR/换基址加载；x86 CFG 目标、M0/M1a 仍使用首选 ImageBase。
+- x86 M1b 非 CFG 原生目标支持 ASLR/换基址加载；x86 CFG、CLR/.NET、M0/M1a 仍使用首选 ImageBase。
 - data/ 内是开发私钥，仅供本地构建/测试；不要用于生产分发。
 - 这是开发原型，不是可发布保护。

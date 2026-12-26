@@ -1124,7 +1124,8 @@ bool pack_m0(const std::wstring& inputPath, const std::wstring& outputPath,
             if (s.name == ".shl") throw PackError("input already contains .shl");
         CfgCopy cfg;
         bool cfg_found = m1b && parse_loadcfg(pe, cfg);
-        bool x86_aslr = m1b && !pe.x64 && !cfg_found;
+        bool x86_aslr = m1b && !pe.x64 && !cfg_found &&
+                        pe.dirs[14].first == 0 && pe.dirs[14].second == 0;
         if (!pe.x64 || cfg_found) {
             if (x86_aslr) {
                 wr16(pe.data, pe.opt + 70, (uint16_t)(rd16(pe.data, pe.opt + 70) | 0x40u));

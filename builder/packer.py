@@ -322,7 +322,7 @@ def pack_file(in_path: Path, out_path: Path, keys_dir: Path | None = None, mode:
             pe.data = dd
     elif pe.datadir(9) != (0, 0):
         raise ValueError("E_TLS_UNSUPPORTED: TLS is only supported in M1b")
-    x86_aslr = (not pe.x64 and mode == "m1b" and cfg is None)
+    x86_aslr = (not pe.x64 and mode == "m1b" and cfg is None and pe.datadir(14) == (0, 0))
     if not pe.x64:
         d = bytearray(pe.data)
         if x86_aslr:
